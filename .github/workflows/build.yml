@@ -1,0 +1,89 @@
+name: build
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  # Linux: build the research harness on the desktop GL 3.3 path and the
+  # OpenGL ES 3.0 path (compile check), then run the headless validators:
+  #   - morph_probe: knot-lattice morph blend vs FreeType ground truth
+  #     (no GPU/display needed) against the in-repo Roboto Flex.
+  #   - slug_nobands_probe: CPU parity tests for the no-bands Slug shader.
+  linux:
+    name: linux (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: desktop-gl
+            cmake_flags: ""
+          - name: gles3
+            cmake_flags: "-DIMVARFONT_GLES=ON"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build pkg-config \
+            libfreetype-dev libharfbuzz-dev \
+            libgl1-mesa-dev libegl-dev libgles-dev \
+            libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
+            libxkbcommon-dev
+
+      - name: Configure
+        run: >
+          cmake -B build -G Ninja
+          -DCMAKE_BUILD_TYPE=Release
+          -DGLFW_BUILD_WAYLAND=OFF
+          ${{ matrix.cmake_flags }}
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Morph validation probe
+        if: matrix.name == 'desktop-gl'
+        run: ./research/morph_probe fonts/RobotoFlex.ttf 200
+
+      - name: Slug no-bands CPU parity
+        if: matrix.name == 'desktop-gl'
+        run: ./research/slug_nobands_probe
+
+  # Windows: mirrors the MSYS2 / UCRT64 toolchain used for local development.
+  windows-msys2:
+    name: windows (msys2 ucrt64)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-toolchain
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-freetype
+            mingw-w64-ucrt-x86_64-harfbuzz
+            mingw-w64-ucrt-x86_64-pkgconf
+
+      - name: Configure
+        run: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Morph validation probe
+        run: ./research/morph_probe.exe fonts/RobotoFlex.ttf 200
+
+      - name: Slug no-bands CPU parity
+        run: ./research/slug_nobands_probe.exe

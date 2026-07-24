@@ -1,0 +1,32 @@
+build*/
+out/
+.vs/
+.vscode/
+*.user
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+*.suo
+*.sln
+*.vcxproj*
+Makefile
+!paper/Makefile
+
+# Build outputs land next to the sources (CMake RUNTIME_OUTPUT_DIRECTORY)
+research/*.exe
+research/*.pdb
+research/*.bin
+
+# Python figure-tooling caches
+__pycache__/
+*.pyc
+
+# Paper: local render scratch (PDF is committed; rebuild with make -C paper)
+paper/_build/
+paper/paper.docx
+paper/paper.html
+paper/_preview/
+paper/_*.png
+
+# Generated coverage dump for the quality figure (regenerate with morph_probe --quality)
+paper/figures/quality.bin

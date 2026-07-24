@@ -1,0 +1,9 @@
+{
+  "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
+  "name": "varfont",
+  "version": "1.0.0",
+  "description": "Paper, validation harness, and reproducibility artifacts for knot-lattice variable-font morphing",
+  "dependencies": [
+    "freetype"
+  ]
+}
