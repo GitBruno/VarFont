@@ -3,7 +3,9 @@
 ![preview](paper/figures/readme_hero.gif)
 
 > **~3× faster axis drags** — ~0.23 µs/glyph on 13-axis Roboto Flex vs ~0.71 µs for FreeType re-instancing ·
+
 > **4× fewer re-rasterizations per drag** — 0.24 cell rebuilds per glyph render instead of a full re-instance every frame, with the glyph atlas left valid throughout ·
+
 > **sub-pixel deviation from FreeType** — max outline error 0.25 % em, mean per-pixel coverage error 0.08 % — [numbers in the paper](paper/paper.pdf)
 
 Dragging a variable-font axis usually re-instances every glyph and rebuilds the
