@@ -1,6 +1,7 @@
 # Documentation
 
-Research and implementation notes for the **VarFont** paper repository.
+Research and implementation notes for the **VarFont** stack
+(academic manuscript + harnesses — not the product engine).
 
 
 ## Repository map

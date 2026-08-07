@@ -2,19 +2,24 @@
 
 ![preview](paper/figures/readme_hero.gif)
 
+> **~3× faster axis drags** — ~0.23 µs/glyph on 13-axis Roboto Flex vs ~0.71 µs for FreeType re-instancing ·
+> **4× fewer re-rasterizations per drag** — 0.24 cell rebuilds per glyph render instead of a full re-instance every frame, with the glyph atlas left valid throughout ·
+> **sub-pixel deviation from FreeType** — max outline error 0.25 % em, mean per-pixel coverage error 0.08 % — [numbers in the paper](paper/paper.pdf)
+
 Dragging a variable-font axis usually re-instances every glyph and rebuilds the
 atlas. This repo shows how to avoid that: **knot-lattice morphing** turns an
 axis change into a cheap blend (and a GPU uniform update), with analytic
 coverage that stays close to FreeType.
 
-What you get here is the **proof stack** — the paper, numbers, and harnesses that
-back the claim. To drop the technique into an app, use
-[**ImVarFont**](https://github.com/GitBruno/ImVarFont).
+What you get here is the **proof** — the academic manuscript, numbers, and
+harnesses that back the claim. Runtime GPU atlas / Face / morph live in the
+product library [**ImVarFont**](https://github.com/GitBruno/ImVarFont) (drop that
+into an app).
 
 | Path | Purpose |
 |------|---------|
-| [`paper/`](paper/) | Manuscript → [`paper.pdf`](paper/paper.pdf), figures, citations |
-| [`lib/imvarfont/`](lib/imvarfont/) | Engine sources for harness builds |
+| [`paper/`](paper/) | Academic manuscript → [`paper.pdf`](paper/paper.pdf), figures, citations |
+| [`lib/imvarfont/`](lib/imvarfont/) | Vendored engine snapshot |
 | [`research/`](research/) | `morph_probe`, `bench`, figure tools |
 | [`docs/`](docs/) | Implementation notes and benchmarks |
 
