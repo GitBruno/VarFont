@@ -8,6 +8,9 @@
 
 > **sub-pixel deviation from FreeType** — max outline error 0.25 % em, mean per-pixel coverage error 0.08 % — [numbers in the paper](paper/paper.pdf)
 
+> [!WARNING]
+> The technique does not perform grid-fitting (hinting), so it offers no speed advantage at small text sizes where hinted rendering is required.
+
 Dragging a variable-font axis usually re-instances every glyph and rebuilds the
 atlas. This repo shows how to avoid that: **knot-lattice morphing** turns an
 axis change into a cheap blend (and a GPU uniform update), with analytic
