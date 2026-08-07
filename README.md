@@ -1,5 +1,7 @@
 # VarFont
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.21836771.svg)](https://zenodo.org/records/21836771)
+
 ![preview](paper/figures/readme_hero.gif)
 
 > **~3× faster axis drags** — ~0.23 µs/glyph on 13-axis Roboto Flex vs ~0.71 µs for FreeType re-instancing ·
