@@ -198,7 +198,7 @@ design units it is independent of zoom and DPI: a scale change never touches it.
 Each frame the shader reconstructs the live control points as
 $P = \text{base} + \sum w_k\,\Delta_k$. The **term weights** $w_k$ are uniforms:
 $w_i = f_i$ for axis terms and $w_{ij} = f_i f_j$ for pair terms (capped at
-`kReconMaxTerms = 32`). An axis change or a zoom is therefore a handful of uniform writes.
+`kReconMaxTerms = 64`). An axis change or a zoom is therefore a handful of uniform writes.
 There is no per-glyph CPU work and no per-frame upload.
 
 ## Exact-area coverage with a per-fragment convex-hull cull
@@ -355,7 +355,8 @@ cold cell-build cost with distinct glyphs touched; per-glyph morph cost is uncha
 
 We claim no raster-throughput advantage over static outline renderers; our metric is the
 cost of supplying the **morphed outline** under animation. GPU reconstruction caps terms at
-32, which is ample with pairs limited to the four strongest axes.
+64 (a GLSL uniform-array bound, not a hardware limit). The native pair model stays well
+under that; knot hats and display-axis triples in the web demo land around 40–60.
 
 # Conclusion
 

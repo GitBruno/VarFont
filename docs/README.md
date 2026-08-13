@@ -22,6 +22,7 @@ Research and implementation notes for the **VarFont** stack
 
 ## Quick links
 
+- Live demo (GitHub Pages): [`web/`](../web/) → https://gitbruno.github.io/VarFont/
 - Run validation: [`research/README.md`](../research/README.md)
 - Build the paper: [`paper/README.md`](../paper/README.md)
 - Product / Dear ImGui demo: [ImVarFont](https://github.com/GitBruno/ImVarFont)

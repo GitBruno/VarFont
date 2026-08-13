@@ -1,7 +1,7 @@
 // recon.frag.glsl — body only; version/precision prepended at compile (IMVARFONT_GLSL_HDR)
 uniform sampler2D uData;
 uniform int   uTerms;
-uniform float uWeight[32];
+uniform float uWeight[64];
 uniform vec2  uScale;
 uniform vec2  uOrigin;
 out vec4 frag;

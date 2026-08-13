@@ -263,13 +263,13 @@ mid-drag**, which would otherwise force a re-pack and re-upload every frame. The
 extra margin is transparent coverage and composites away.
 
 **Term cap.** The uniform weight array and the buffer's row budget are capped at
-`kReconMaxTerms = 32` correction terms per glyph (`MorphMaxTerms()`). This is far
-above any real font: terms = active axes + kept pairs, and pairs are drawn from only
-the strongest `kMorphOrder2TopK = 4` axes (≤ `C(4,2) = 6` pairs), so Roboto Flex's
-~9 active axes per glyph give ~15 terms and even the `kMorphMaxAxes = 24` ceiling
-plus 6 pairs is 30 < 32. The cap is purely a safety bound on the GLSL `uWeight[32]`
-array (a `float[N]` uniform is trivial — GL guarantees ≥ 1024 uniform components — as
-are `1+N` texture rows), so it can be raised freely if a font ever needs it.
+`kReconMaxTerms = 64` correction terms per glyph (`MorphMaxTerms()`). The native
+order-1 + top-k-pairs model needs far fewer (Roboto Flex ~15; even `kMorphMaxAxes = 24`
+plus `C(4,2) = 6` pairs is 30). The web demo's knot hats and display-axis triples
+land around 40–60, which is why the array is 64 rather than 32. The cap is a safety
+bound on the GLSL `uWeight[64]` array (a `float[N]` uniform is trivial — GL guarantees
+≥ 1024 uniform components — as are `1+N` texture rows), so it can be raised again if
+a font ever needs it.
 
 **Fallbacks (correctness-first).** A glyph that is not GPU-eligible transparently
 uses the CPU reconstruction of §4.6 + the same coverage shader, with no visible

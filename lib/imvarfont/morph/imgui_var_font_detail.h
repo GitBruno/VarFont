@@ -54,7 +54,7 @@ struct GlyphCurves {
 
 inline constexpr int kMorphMaxAxes    = 24;
 inline constexpr int kMorphOrder2TopK = 4;
-inline constexpr int kMorphMaxGpuTerms = 32;
+inline constexpr int kMorphMaxGpuTerms = 64;
 
 struct MorphPair { int i = 0, j = 0; };
 

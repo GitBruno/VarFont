@@ -2,6 +2,8 @@
 
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.21836771.svg)](https://zenodo.org/records/21836771)
 
+**[Live demo](https://gitbruno.github.io/VarFont/)** — WebGL2 knot-lattice morph of Roboto Flex (axis drags → GPU uniforms).
+
 ![preview](paper/figures/readme_hero.gif)
 
 > **~3× faster axis drags** — ~0.23 µs/glyph on 13-axis Roboto Flex vs ~0.71 µs for FreeType re-instancing ·
@@ -29,6 +31,7 @@ into an app).
 | [`lib/imvarfont/`](lib/imvarfont/) | Vendored engine snapshot |
 | [`research/`](research/) | `morph_probe`, `bench`, figure tools |
 | [`docs/`](docs/) | Implementation notes and benchmarks |
+| [`web/`](web/) | GitHub Pages demo (WebGL2 morph + HarfBuzz.js) |
 
 ---
 

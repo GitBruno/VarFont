@@ -188,7 +188,7 @@ static bool   s_cullEnabled  = true;
 // uniform change — no CPU outline work, no re-upload — and the reconstructed curves
 // feed the unchanged exact-curve coverage shader. GL 3.3 / ES 3.0 friendly: float
 // textures + texelFetch, no SSBO/compute.
-static const int kReconMaxTerms = 32;  // GPU uniform-array cap; more -> CPU recon
+static const int kReconMaxTerms = 64;  // GPU uniform-array cap; more -> CPU recon
 static bool   s_reconReady    = false;
 static GLuint s_reconProg     = 0;
 static GLint  s_reconU_data   = -1;  // sampler2D delta buffer

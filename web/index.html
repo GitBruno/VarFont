@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>VarFont — re-rasterization-free morphing</title>
+    <meta
+      name="description"
+      content="Live demo of knot-lattice variable-font morphing: axis drags become GPU uniforms."
+    />
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #000;
+        --fg: #fff;
+        --muted: #888;
+        --panel: rgba(0, 0, 0, 0.72);
+        --border: rgba(255, 255, 255, 0.18);
+        --accent: #fff;
+        font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial,
+          sans-serif;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: var(--bg);
+        color: var(--fg);
+        overflow: hidden;
+      }
+      #app {
+        position: relative;
+        width: 100%;
+        height: 100%;
+      }
+      #gl {
+        display: block;
+        width: 100%;
+        height: 100%;
+        touch-action: none;
+        cursor: crosshair;
+      }
+      #boot {
+        position: absolute;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        background: #000;
+        z-index: 5;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        font-size: 12px;
+        color: var(--muted);
+      }
+      #boot[hidden] {
+        display: none !important;
+      }
+      #boot.error {
+        color: #f66;
+        padding: 2rem;
+        text-align: center;
+        white-space: pre-wrap;
+      }
+      #hud {
+        position: absolute;
+        top: 12px;
+        left: 12px;
+        z-index: 2;
+        background: var(--panel);
+        border: 1px solid var(--border);
+        padding: 10px 12px;
+        font-size: 11px;
+        line-height: 1.45;
+        width: min(280px, calc(100vw - 24px));
+        max-height: calc(100vh - 24px);
+        overflow: auto;
+        backdrop-filter: blur(8px);
+      }
+      #hud > strong {
+        display: block;
+        font-size: 12px;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        margin-bottom: 6px;
+      }
+      #hud a {
+        color: var(--fg);
+      }
+      #hud .fontline {
+        font-weight: 600;
+      }
+      #hud .muted {
+        color: var(--muted);
+      }
+      #font-section {
+        margin: 10px 0 0;
+        border-top: 1px solid var(--border);
+        padding-top: 8px;
+      }
+      #font-section summary {
+        cursor: pointer;
+        font-size: 11px;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        user-select: none;
+        list-style-position: outside;
+        margin-bottom: 6px;
+      }
+      #font-section summary:hover {
+        color: var(--accent);
+      }
+      #font-info {
+        margin-bottom: 8px;
+      }
+      #caret {
+        position: absolute;
+        z-index: 1;
+        width: 3px;
+        background: #fff;
+        pointer-events: none;
+        animation: caret-blink 1.1s steps(1) infinite;
+      }
+      #caret[hidden] {
+        display: none !important;
+      }
+      @keyframes caret-blink {
+        50% {
+          opacity: 0;
+        }
+      }
+      .row {
+        display: grid;
+        grid-template-columns: 48px 1fr 42px;
+        gap: 6px;
+        align-items: center;
+        margin-bottom: 6px;
+        font-size: 11px;
+        font-variant-numeric: tabular-nums;
+      }
+      .row label {
+        color: var(--muted);
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      }
+      .row input[type='range'] {
+        width: 100%;
+        accent-color: #fff;
+      }
+      .row .val {
+        text-align: right;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      }
+      .controls {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin: 10px 0 14px;
+      }
+      .controls button {
+        background: transparent;
+        color: var(--fg);
+        border: 1px solid var(--border);
+        padding: 6px 10px;
+        font-size: 11px;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        cursor: pointer;
+      }
+      .controls button.active,
+      .controls button:hover {
+        background: #fff;
+        color: #000;
+      }
+      .note {
+        color: var(--muted);
+        font-size: 11px;
+        line-height: 1.4;
+        margin-top: 8px;
+      }
+      @media (max-width: 720px) {
+        #hud {
+          max-height: 55vh;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="gl"></canvas>
+      <div id="caret" hidden></div>
+      <div id="boot">Loading morph demo…</div>
+      <div id="hud" hidden>
+        <strong>VarFont</strong>
+        <div id="hud-stats"></div>
+        <div class="controls">
+          <button type="button" id="btn-anim" class="active">Anim</button>
+          <button type="button" id="btn-pointer">Pointer</button>
+          <button type="button" id="btn-poster">Poster</button>
+          <button type="button" id="btn-reset">Reset</button>
+        </div>
+        <details id="font-section" open>
+          <summary>Font</summary>
+          <div id="font-info"></div>
+          <div id="axes"></div>
+          <div class="controls">
+            <button type="button" id="btn-font">Load font…</button>
+            <input type="file" id="font-file" accept=".ttf,.otf" hidden />
+          </div>
+        </details>
+        <p class="note">
+          Type anywhere to edit the text (Enter = new line). Drop a variable .ttf/.otf on
+          the page to swap fonts. Within a knot-free cell, axis motion is a GPU uniform
+          update — no outline re-instance; the rebuild counter should stay at zero while
+          morphing.
+        </p>
+        <div>
+          <a href="https://github.com/GitBruno/VarFont" target="_blank" rel="noopener">repo</a>
+          ·
+          <a href="https://github.com/GitBruno/VarFont/blob/master/paper/paper.md" target="_blank" rel="noopener">paper</a>
+        </div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

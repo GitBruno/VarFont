@@ -30,3 +30,7 @@ paper/_*.png
 
 # Generated coverage dump for the quality figure (regenerate with morph_probe --quality)
 paper/figures/quality.bin
+
+# Web demo
+web/node_modules/
+web/dist/
