@@ -9,12 +9,13 @@
  *
  * Only the final composite (BLIT_*) is web-specific: the native renderer
  * resolves 1:1 into the ImGui font atlas with texelFetch (resolve.frag.glsl),
- * while the web demo scales each glyph cell onto the canvas, which needs
- * LINEAR-filtered UV sampling.
+ * while the web demo places each glyph cell on the canvas. 1:1 cells use
+ * NEAREST; downscaled cells use LINEAR + an unsharp mask.
  */
 import FULLSCREEN_BODY from '../../../lib/imvarfont/gl/shaders/fullscreen.vert.glsl?raw';
 import RECON_BODY from '../../../lib/imvarfont/gl/shaders/recon.frag.glsl?raw';
 import CURVE_BODY from '../../../lib/imvarfont/gl/shaders/curve.frag.glsl?raw';
+import BEZIER_BODY from './bezier.frag.glsl?raw';
 
 /** Same header the native GLES path prepends (IMVARFONT_GLSL_HDR). */
 export const GLSL_HDR = `#version 300 es
@@ -25,6 +26,8 @@ precision highp int;
 export const FULLSCREEN_VERT = GLSL_HDR + FULLSCREEN_BODY;
 export const RECON_FRAG = GLSL_HDR + RECON_BODY;
 export const CURVE_FRAG = GLSL_HDR + CURVE_BODY;
+/** Web-only: SDF stroke of the reconstructed quadratics + control hull. */
+export const BEZIER_FRAG = GLSL_HDR + BEZIER_BODY;
 
 /** Web-only composite: scale a glyph coverage cell onto the canvas. */
 export const BLIT_VERT = `${GLSL_HDR}
@@ -41,10 +44,45 @@ export const BLIT_FRAG = `${GLSL_HDR}
 uniform sampler2D uTex;
 uniform vec3 uColor;
 uniform float uAlpha;
+uniform float uSharp;
+uniform int uLcd;
 in vec2 vUV;
 out vec4 frag;
 void main(){
   vec4 t = texture(uTex, vUV);
-  frag = vec4(t.rgb * uColor, t.a * uAlpha);
+  if (uLcd != 0) {
+    // 5-tap [1,2,3,2,1]/9 across RGB strips (and left/right texels) to
+    // spread energy and cut rainbow fringing. Blend is per-channel
+    // (CONSTANT_COLOR, ONE_MINUS_SRC_COLOR); RGB is raw coverage.
+    vec2 dx = vec2(dFdx(vUV.x), 0.0);
+    vec3 L = texture(uTex, vUV - dx).rgb;
+    vec3 R = texture(uTex, vUV + dx).rgb;
+    vec3 c = t.rgb;
+    vec3 f;
+    f.r = (L.g + 2.0 * L.b + 3.0 * c.r + 2.0 * c.g + c.b) / 9.0;
+    f.g = (L.b + 2.0 * c.r + 3.0 * c.g + 2.0 * c.b + R.r) / 9.0;
+    f.b = (c.r + 2.0 * c.g + 3.0 * c.b + 2.0 * R.r + R.g) / 9.0;
+    frag = vec4(f * uAlpha, 1.0);
+    return;
+  }
+  float a = t.a;
+  if (uSharp > 0.0) {
+    // Screen-space unsharp mask: 3×3 Gaussian subtracted from coverage.
+    // Only used when the coverage cell is LINEAR-upscaled (covScale < 1).
+    vec2 dx = vec2(dFdx(vUV.x), 0.0);
+    vec2 dy = vec2(0.0, dFdy(vUV.y));
+    float blur =
+        texture(uTex, vUV - dx - dy).a * 0.0625
+      + texture(uTex, vUV      - dy).a * 0.125
+      + texture(uTex, vUV + dx - dy).a * 0.0625
+      + texture(uTex, vUV - dx     ).a * 0.125
+      + a * 0.25
+      + texture(uTex, vUV + dx     ).a * 0.125
+      + texture(uTex, vUV - dx + dy).a * 0.0625
+      + texture(uTex, vUV      + dy).a * 0.125
+      + texture(uTex, vUV + dx + dy).a * 0.0625;
+    a = clamp(a + uSharp * (a - blur), 0.0, 1.0);
+  }
+  frag = vec4(t.rgb * uColor, a * uAlpha);
 }
 `;
