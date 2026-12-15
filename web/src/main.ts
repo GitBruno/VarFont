@@ -251,10 +251,12 @@ async function main(): Promise<void> {
     };
 
     waveAxis('wght', 1.05, 0.42, 0.90);
-    waveAxis('wdth', 0.72, 0.30, gentleWdth ? 0.32 : 0.78);
-    waveAxis('opsz', 0.58, 0.24, 0.88);
+    waveAxis('wdth', 0.72, 0.30, gentleWdth ? 0.30 : 0.72);
+    // Keep opsz in phase across the line (phaseScale = 0) so adjacent
+    // lowercase glyphs share a uniform x-height instead of bobbing vertically.
+    waveAxis('opsz', 0.48, 0.0, 0.85);
     waveAxis('GRAD', 0.92, 0.36, 0.85);
-    waveAxis('slnt', 0.65, 0.28, gentleWdth ? 0.55 : 0.85);
+    waveAxis('slnt', 0.65, 0.28, gentleWdth ? 0.50 : 0.80);
 
     // For custom fonts without standard axis tags, animate the first 3 axes gently.
     if (
@@ -477,6 +479,9 @@ async function main(): Promise<void> {
     const advances: number[] = new Array(items.length);
     const cellsOrCurves: Array<ReturnType<MorphCache['ensure']> | ReturnType<FontFace['sampleOutline']>['curves'] | null> =
       new Array(items.length);
+    // Snapshot each character's own blend vector because MorphCache shares one
+    // MorphCell per unique glyphId (mutating cell.frac on repeat letters).
+    const fracs: Array<Float32Array | null> = new Array(items.length);
 
     let totalAdv = 0;
     for (let i = 0; i < items.length; i++) {
@@ -484,6 +489,7 @@ async function main(): Promise<void> {
       if (it.glyphId === 0 || it.char === ' ') {
         advances[i] = it.defAdv;
         cellsOrCurves[i] = null;
+        fracs[i] = null;
         totalAdv += it.defAdv;
         continue;
       }
@@ -495,6 +501,7 @@ async function main(): Promise<void> {
             // Progressive warm-up: skip building more cells this frame so first paint never stalls.
             advances[i] = it.defAdv;
             cellsOrCurves[i] = null;
+            fracs[i] = null;
             totalAdv += it.defAdv;
             continue;
           }
@@ -506,6 +513,7 @@ async function main(): Promise<void> {
         const adv = morph.advance(cell);
         advances[i] = adv;
         cellsOrCurves[i] = cell;
+        fracs[i] = new Float32Array(cell.frac);
         totalAdv += adv;
       } else {
         // Honest CPU baseline: re-instance outline in HarfBuzz WASM on every glyph every frame.
@@ -514,6 +522,7 @@ async function main(): Promise<void> {
         counters.cpuExtracts++;
         advances[i] = sampled.advance;
         cellsOrCurves[i] = sampled.curves;
+        fracs[i] = null;
         totalAdv += sampled.advance;
       }
     }
@@ -531,8 +540,11 @@ async function main(): Promise<void> {
       const itemPenX = fixedColW > 0 ? 0 : penX;
       if (payload) {
         if (backend === 'gpu') {
+          const cell = payload as ReturnType<MorphCache['ensure']>;
+          const f = fracs[i];
+          if (f) cell.frac.set(f);
           const draw: GlyphDraw = {
-            cell: payload as ReturnType<MorphCache['ensure']>,
+            cell,
             penX: itemPenX,
             penY: 0,
             originX: itemOriginX,
