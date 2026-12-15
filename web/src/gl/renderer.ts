@@ -137,6 +137,12 @@ interface GpuGlyph {
   rowsData: Float32Array;
   /** Snapshot of rowsData at last upload — wire-handle edits restore from this. */
   packedOrig: Float32Array;
+  /** Conservative O(terms) design-unit bounds: base [minX,minY,maxX,maxY]. */
+  baseBbox: [number, number, number, number];
+  /** Per-term min/max delta [minDx,minDy,maxDx,maxDy] * termN. */
+  termBbox: Float32Array;
+  /** True after interactive wire-handle edits (uses exact curve bbox scan). */
+  edited: boolean;
   /** current cell size (viewport sub-rect) */
   cellW: number;
   cellH: number;
@@ -147,6 +153,17 @@ interface GpuGlyph {
   covFbo: WebGLFramebuffer;
   /** Cache key of the last rendered coverage (skip re-render for repeats). */
   lastKey: string;
+}
+
+export interface DirectGlyphDraw {
+  penX: number;
+  penY: number;
+  originX: number;
+  originY: number;
+  scale: number;
+  baseline: number;
+  color?: [number, number, number];
+  alpha?: number;
 }
 
 export class MorphRenderer {
@@ -177,6 +194,17 @@ export class MorphRenderer {
   lcd = true;
   /** Glyphs that used LCD this frame (reset in beginFrame). */
   lcdDraws = 0;
+  /** Per-frame honest telemetry counters (reset in beginFrame). */
+  frameUploads = 0;
+  frameDraws = 0;
+  frameTermSum = 0;
+  frameUniqueGlyphs = 0;
+  /** Canvas clear color (default obsidian dark). */
+  bgColor: [number, number, number] = [0.043, 0.051, 0.067];
+  private cpuCovTex: WebGLTexture | null = null;
+  private cpuCovFbo: WebGLFramebuffer | null = null;
+  private cpuTexW = 0;
+  private cpuTexH = 0;
   /** Stroke the reconstructed Béziers + control hull (web overlay). */
   wire = false;
   /** Which master the wire overlay reconstructs / edits. */
@@ -395,6 +423,38 @@ export class MorphRenderer {
     put(0, baseQ);
     for (let t = 0; t < termN; t++) put(1 + t, deltaRows[t]!);
 
+    let bMinX = 1e30, bMinY = 1e30, bMaxX = -1e30, bMaxY = -1e30;
+    for (let i = 0; i < count; i++) {
+      const p = baseQ[i]!.p;
+      for (let k = 0; k < 6; k += 2) {
+        const x = p[k]!, y = p[k + 1]!;
+        if (x < bMinX) bMinX = x;
+        if (y < bMinY) bMinY = y;
+        if (x > bMaxX) bMaxX = x;
+        if (y > bMaxY) bMaxY = y;
+      }
+    }
+    const baseBbox: [number, number, number, number] = [bMinX, bMinY, bMaxX, bMaxY];
+    const termBbox = new Float32Array(termN * 4);
+    for (let t = 0; t < termN; t++) {
+      const dq = deltaRows[t]!;
+      let dMinX = 0, dMinY = 0, dMaxX = 0, dMaxY = 0;
+      for (let i = 0; i < count; i++) {
+        const p = dq[i]!.p;
+        for (let k = 0; k < 6; k += 2) {
+          const dx = p[k]!, dy = p[k + 1]!;
+          if (dx < dMinX) dMinX = dx;
+          if (dy < dMinY) dMinY = dy;
+          if (dx > dMaxX) dMaxX = dx;
+          if (dy > dMaxY) dMaxY = dy;
+        }
+      }
+      termBbox[t * 4] = dMinX;
+      termBbox[t * 4 + 1] = dMinY;
+      termBbox[t * 4 + 2] = dMaxX;
+      termBbox[t * 4 + 3] = dMaxY;
+    }
+
     let g = this.gpu.get(glyphId);
     if (!g) {
       const dataTex = gl.createTexture()!;
@@ -407,6 +467,9 @@ export class MorphRenderer {
         terms,
         rowsData: buf,
         packedOrig: new Float32Array(buf),
+        baseBbox,
+        termBbox,
+        edited: false,
         cellW: 1,
         cellH: 1,
         texW: 0,
@@ -428,12 +491,16 @@ export class MorphRenderer {
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 2 * count, rows, 0, gl.RGBA, gl.FLOAT, buf);
+      this.frameUploads++;
     }
     g.count = count;
     g.termN = termN;
     g.terms = terms;
     g.rowsData = buf;
     g.packedOrig = new Float32Array(buf);
+    g.baseBbox = baseBbox;
+    g.termBbox = termBbox;
+    g.edited = false;
     g.lastKey = '';
     cell.gpuDirty = false;
     return g;
@@ -476,6 +543,9 @@ export class MorphRenderer {
       g.count = src.count;
       g.termN = src.termN;
       g.terms = src.terms;
+      g.baseBbox = src.baseBbox;
+      g.termBbox = src.termBbox;
+      g.edited = src.edited;
       return g;
     }
     const gl = this.gl;
@@ -486,6 +556,9 @@ export class MorphRenderer {
       terms: src.terms,
       rowsData: src.rowsData,
       packedOrig: src.packedOrig,
+      baseBbox: src.baseBbox,
+      termBbox: src.termBbox,
+      edited: src.edited,
       cellW: 1,
       cellH: 1,
       texW: 0,
@@ -565,6 +638,7 @@ export class MorphRenderer {
     const gl = this.gl;
     for (const g of this.gpu.values()) {
       g.rowsData.set(g.packedOrig);
+      g.edited = false;
       g.lastKey = '';
       if (g.termN > GPU_MAX_TERMS) continue;
       const rows = 1 + g.termN;
@@ -599,9 +673,13 @@ export class MorphRenderer {
         this.writePackedXY(g, hit.row, c, pt, p.x + dx, p.y + dy);
       }
     }
+    g.edited = true;
     g.lastKey = '';
     for (const other of this.gpu.values()) {
-      if (other.dataTex === g.dataTex) other.lastKey = '';
+      if (other.dataTex === g.dataTex) {
+        other.edited = true;
+        other.lastKey = '';
+      }
     }
   }
 
@@ -642,6 +720,10 @@ export class MorphRenderer {
     const gl = this.gl;
     this.dpr = dpr;
     this.lcdDraws = 0;
+    this.frameUploads = 0;
+    this.frameDraws = 0;
+    this.frameTermSum = 0;
+    this.frameUniqueGlyphs = this.gpu.size;
     const w = Math.max(1, Math.floor(cssW * dpr));
     const h = Math.max(1, Math.floor(cssH * dpr));
     const canvas = gl.canvas as HTMLCanvasElement;
@@ -653,7 +735,7 @@ export class MorphRenderer {
     gl.viewport(0, 0, w, h);
     gl.disable(gl.SCISSOR_TEST);
     gl.disable(gl.DEPTH_TEST);
-    gl.clearColor(0, 0, 0, 1);
+    gl.clearColor(this.bgColor[0], this.bgColor[1], this.bgColor[2], 1);
     gl.clear(gl.COLOR_BUFFER_BIT);
   }
 
@@ -721,27 +803,48 @@ export class MorphRenderer {
     const scale = draw.scale;
     const dpr = this.dpr;
     const weights = this.soloWeights(g, cell);
-    // Bbox from the packed GPU buffer so wire-handle edits are included.
-    let minX = 1e30,
-      minY = 1e30,
-      maxX = -1e30,
+    this.frameDraws++;
+    this.frameTermSum += g.termN;
+
+    // Fast O(terms) conservative design-unit bbox for live morphing; exact
+    // curve scan only when wire-handle edits are active.
+    let minX: number, minY: number, maxX: number, maxY: number;
+    if (!useWire && !g.edited) {
+      minX = g.baseBbox[0];
+      minY = g.baseBbox[1];
+      maxX = g.baseBbox[2];
+      maxY = g.baseBbox[3];
+      const tb = g.termBbox;
+      for (let t = 0; t < g.termN; t++) {
+        const w = weights[t]!;
+        if (w === 0) continue;
+        minX += w * tb[t * 4]!;
+        minY += w * tb[t * 4 + 1]!;
+        maxX += w * tb[t * 4 + 2]!;
+        maxY += w * tb[t * 4 + 3]!;
+      }
+    } else {
+      minX = 1e30;
+      minY = 1e30;
+      maxX = -1e30;
       maxY = -1e30;
-    for (let c = 0; c < g.count; c++) {
-      for (const pt of [0, 1, 2] as const) {
-        const b = this.packedXY(g, 0, c, pt);
-        let x = b.x;
-        let y = b.y;
-        for (let t = 0; t < g.termN; t++) {
-          const w = weights[t]!;
-          if (w === 0) continue;
-          const d = this.packedXY(g, 1 + t, c, pt);
-          x += w * d.x;
-          y += w * d.y;
+      for (let c = 0; c < g.count; c++) {
+        for (const pt of [0, 1, 2] as const) {
+          const b = this.packedXY(g, 0, c, pt);
+          let x = b.x;
+          let y = b.y;
+          for (let t = 0; t < g.termN; t++) {
+            const w = weights[t]!;
+            if (w === 0) continue;
+            const d = this.packedXY(g, 1 + t, c, pt);
+            x += w * d.x;
+            y += w * d.y;
+          }
+          if (x < minX) minX = x;
+          if (y < minY) minY = y;
+          if (x > maxX) maxX = x;
+          if (y > maxY) maxY = y;
         }
-        minX = Math.min(minX, x);
-        minY = Math.min(minY, y);
-        maxX = Math.max(maxX, x);
-        maxY = Math.max(maxY, y);
       }
     }
     if (!(maxX > minX && maxY > minY)) return;
@@ -824,6 +927,7 @@ export class MorphRenderer {
           gl.FLOAT,
           out.subarray(0, stride),
         );
+        this.frameUploads++;
         gl.disable(gl.BLEND);
       }
 
@@ -915,6 +1019,181 @@ export class MorphRenderer {
     gl.useProgram(this.blitProg);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, g.covTex);
+    const filt = oneToOne || useLcd ? gl.NEAREST : gl.LINEAR;
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filt);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filt);
+    gl.uniform1i(this.uBlit.tex, 0);
+    gl.uniform3f(this.uBlit.color, col[0], col[1], col[2]);
+    gl.uniform1f(this.uBlit.alpha, draw.alpha ?? 1);
+    gl.uniform1f(this.uBlit.sharp, useWire || useLcd || oneToOne ? 0 : this.sharpen);
+    gl.uniform1i(this.uBlit.lcd, useLcd ? 1 : 0);
+    gl.bindVertexArray(this.blitVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.blitVbo);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, verts);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.disable(gl.BLEND);
+  }
+
+  private ensureCpuCov(w: number, h: number): void {
+    const gl = this.gl;
+    if (this.cpuCovTex && this.cpuTexW >= w && this.cpuTexH >= h) return;
+    if (!this.cpuCovTex) this.cpuCovTex = gl.createTexture()!;
+    if (!this.cpuCovFbo) this.cpuCovFbo = gl.createFramebuffer()!;
+    const pow2 = (v: number) => 1 << Math.ceil(Math.log2(Math.max(1, v)));
+    this.cpuTexW = Math.max(this.cpuTexW, pow2(w));
+    this.cpuTexH = Math.max(this.cpuTexH, pow2(h));
+    gl.bindTexture(gl.TEXTURE_2D, this.cpuCovTex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, this.cpuTexW, this.cpuTexH, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.cpuCovFbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.cpuCovTex, 0);
+    gl.disable(gl.SCISSOR_TEST);
+    gl.viewport(0, 0, this.cpuTexW, this.cpuTexH);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+
+  /**
+   * Honest CPU re-instance baseline: takes a freshly HarfBuzz-extracted
+   * outline, uploads its quadratic curves to the GPU curve texture, and runs
+   * the identical analytic coverage shader (`curve.frag.glsl`) + blit.
+   */
+  drawCpuCurves(curves: GlyphCurves, draw: DirectGlyphDraw): void {
+    const gl = this.gl;
+    const count = curves.segs.length;
+    if (count === 0) return;
+
+    const minX = curves.bboxMin.x;
+    const minY = curves.bboxMin.y;
+    const maxX = curves.bboxMax.x;
+    const maxY = curves.bboxMax.y;
+    if (!(maxX > minX && maxY > minY)) return;
+
+    this.frameDraws++;
+    const useWire = this.wire;
+    const pad = useWire ? 12 : 2;
+    const scale = draw.scale;
+    const dpr = this.dpr;
+    const cellW0 = (maxX - minX) * scale * dpr;
+    const cellH0 = (maxY - minY) * scale * dpr;
+    const maxDim = 2048;
+    let covScale = useWire ? 1 : this.quality;
+    const capped = Math.max(cellW0, cellH0) * covScale;
+    if (capped > maxDim) covScale *= maxDim / capped;
+    const cellW = Math.max(1, Math.ceil(cellW0 * covScale) + pad * 2);
+    const cellH = Math.max(1, Math.ceil(cellH0 * covScale) + pad * 2);
+    const sx = scale * dpr * covScale;
+    const sy = scale * dpr * covScale;
+    const oneToOne = !useWire && covScale === 1;
+    const useLcd = this.lcd && oneToOne && Math.max(cellW, cellH) <= 256;
+    if (useLcd) this.lcdDraws++;
+
+    this.ensureCpuCov(cellW, cellH);
+    this.ensureRecon(2 * count);
+
+    const originX = pad - minX * sx;
+    const originY = pad - minY * sy;
+    const stride = 2 * count * 4;
+    if (this.reconScratch.length < stride) this.reconScratch = new Float32Array(stride);
+    const out = this.reconScratch;
+    for (let i = 0; i < count; i++) {
+      const q = toQuad(curves.segs[i]!).p;
+      const o = 2 * i * 4;
+      out[o] = originX + sx * q[0];
+      out[o + 1] = originY + sy * q[1];
+      out[o + 2] = originX + sx * q[2];
+      out[o + 3] = originY + sy * q[3];
+      out[o + 4] = originX + sx * q[4];
+      out[o + 5] = originY + sy * q[5];
+      out[o + 6] = 0;
+      out[o + 7] = 0;
+    }
+
+    gl.bindTexture(gl.TEXTURE_2D, this.reconTex);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 2 * count, 1, gl.RGBA, gl.FLOAT, out.subarray(0, stride));
+    this.frameUploads++;
+
+    gl.bindVertexArray(this.quadVao);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.cpuCovFbo);
+    gl.enable(gl.SCISSOR_TEST);
+    gl.scissor(0, 0, Math.min(cellW + 1, this.cpuTexW), Math.min(cellH + 1, this.cpuTexH));
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.scissor(0, 0, cellW, cellH);
+    gl.viewport(0, 0, cellW, cellH);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.reconTex);
+    if (!useWire) {
+      gl.disable(gl.BLEND);
+      gl.useProgram(this.curveProg);
+      gl.uniform1i(this.uCurve.curves, 0);
+      gl.uniform1i(this.uCurve.count, count);
+      gl.uniform2f(this.uCurve.origin, 0, 0);
+      gl.uniform1f(this.uCurve.gamma, this.gamma);
+      gl.uniform1i(this.uCurve.cull, 1);
+      gl.uniform1i(this.uCurve.lcd, useLcd ? 1 : 0);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    } else {
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.useProgram(this.bezierProg);
+      gl.uniform1i(this.uBezier.curves, 0);
+      gl.uniform1i(this.uBezier.count, count);
+      gl.uniform2f(this.uBezier.origin, 0, 0);
+      gl.uniform1f(this.uBezier.stroke, 1.35);
+      gl.uniform1f(this.uBezier.hull, 0.7);
+      gl.uniform1f(this.uBezier.handle, 4.0);
+      gl.uniform1i(this.uBezier.hotCurve, -1);
+      gl.uniform1i(this.uBezier.hotPt, -1);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.disable(gl.BLEND);
+    }
+    gl.disable(gl.SCISSOR_TEST);
+
+    const canvas = gl.canvas as HTMLCanvasElement;
+    const W = canvas.width;
+    const H = canvas.height;
+    const quadW = cellW / covScale;
+    const quadH = cellH / covScale;
+    const padDev = pad / covScale;
+    const penDevX = (draw.originX + draw.penX * scale) * dpr;
+    const penDevY = (draw.originY + draw.baseline - draw.penY * scale) * dpr;
+    const dx0 = Math.floor(penDevX) + minX * scale * dpr - padDev;
+    const dy1dev = Math.floor(penDevY) - minY * scale * dpr + padDev;
+    const dy0 = dy1dev - quadH;
+    const dx1 = dx0 + quadW;
+    const dy1 = dy1dev;
+    const ndcX0 = (dx0 / W) * 2 - 1;
+    const ndcX1 = (dx1 / W) * 2 - 1;
+    const ndcY0 = 1 - (dy1 / H) * 2;
+    const ndcY1 = 1 - (dy0 / H) * 2;
+
+    const u1 = cellW / this.cpuTexW;
+    const v1 = cellH / this.cpuTexH;
+    const verts = new Float32Array([
+      ndcX0, ndcY0, 0, 0,
+      ndcX1, ndcY0, u1, 0,
+      ndcX0, ndcY1, 0, v1,
+      ndcX1, ndcY1, u1, v1,
+    ]);
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, W, H);
+    gl.enable(gl.BLEND);
+    const col = draw.color ?? [1, 1, 1];
+    if (useLcd) {
+      gl.blendColor(col[0], col[1], col[2], 1);
+      gl.blendFunc(gl.CONSTANT_COLOR, gl.ONE_MINUS_SRC_COLOR);
+    } else {
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    }
+    gl.useProgram(this.blitProg);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.cpuCovTex);
     const filt = oneToOne || useLcd ? gl.NEAREST : gl.LINEAR;
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filt);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filt);

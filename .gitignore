@@ -28,8 +28,9 @@ paper/paper.html
 paper/_preview/
 paper/_*.png
 
-# Generated coverage dump for the quality figure (regenerate with morph_probe --quality)
+# Generated coverage dumps (regenerate with morph_probe --quality / gridfit_capture)
 paper/figures/quality.bin
+paper/figures/gridfit.bin
 
 # Web demo
 web/node_modules/

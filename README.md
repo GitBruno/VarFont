@@ -48,6 +48,8 @@ cmake --build build --target morph_probe bench
 
 Binaries land in `research/`. Workflows: [`research/README.md`](research/README.md).
 
+> **Post-v1 engineering note:** After the Zenodo v1 preprint (`10.5281/zenodo.21836771`), `kReconMaxTerms` in the GPU reconstruction shader was raised from `32` to `64` to cover fonts with more knot-hat and display-axis triple terms before falling back to CPU reconstruction. The loop bound (`uTerms`) and delta-texture allocation (`1 + uTerms` rows) are unchanged, so v1 benchmarks and accuracy numbers are unaffected. `paper/` remains frozen to the published v1 manuscript.
+
 ---
 
 ## License
