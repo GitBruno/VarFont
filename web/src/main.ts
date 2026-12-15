@@ -30,7 +30,7 @@ const STRESS_CHAR_STREAM =
   'VarFont GPU Knot-Lattice Morph 2026!' +
   'Sphinx of black quartz judge my vow.' +
   'Pack my box with five dozen liquor!!' +
-  'Hamburgefonstiv & The Quick BrownFox';
+  'Hamburgefonstiv & Quick Brown Foxes!';
 
 interface AxisSliderRef {
   tag: string;
@@ -583,8 +583,9 @@ async function main(): Promise<void> {
   syncButtons();
 
   // Helper to draw a line of text centered at (centerX, originY) at emPx.
-  // When `fixedColW` > 0, each glyph is centered in a rock-solid fixed column
-  // (ideal for the 200+ glyph Stress matrix so columns never shift horizontally).
+  // When `justifyW` > 0, full-justifies the line to exact width `justifyW` px
+  // (keeping intra-word variable kerning intact and distributing slack across
+  // word spaces, falling back to micro-tracking on spaceless lines).
   const scratchDesign: number[] = [];
   const drawLine = (
     items: PlacedItem[],
@@ -599,7 +600,7 @@ async function main(): Promise<void> {
     recordXray: boolean,
     counters: { cpuExtracts: number; cellBuildsThisFrame: number; maxCellBuilds: number },
     gentleWdth = false,
-    fixedColW = 0,
+    justifyW = 0,
   ): void => {
     const scale = emPx / face.upem;
     const baseline = emPx * 0.8;
@@ -650,56 +651,79 @@ async function main(): Promise<void> {
       }
     }
 
-    // Apply variable OpenType GPOS kerning using the pair-midpoint blend vector
-    // (skipped in fixed-column stress mode so the matrix columns stay locked).
+    // Apply variable OpenType GPOS kerning using the pair-midpoint blend vector.
     for (let i = 0; i < items.length; i++) {
       let adv = advances[i]!;
-      if (fixedColW === 0) {
-        const it = items[i]!;
-        let k = it.kern0;
-        if (it.kernTerms.length > 0 || it.kernCross.length > 0) {
-          const f0 = fracs[i];
-          const f1 = i + 1 < items.length ? fracs[i + 1] : null;
-          if (f0 || f1) {
-            for (const term of it.kernTerms) {
-              const b =
-                f0 && f1
-                  ? 0.5 * (f0[term.axis]! + f1[term.axis]!)
-                  : (f0 ?? f1)![term.axis]!;
-              k += b < 0 ? -b * term.neg : b * term.pos;
-            }
-            for (const cross of it.kernCross) {
-              const b1 =
-                f0 && f1
-                  ? 0.5 * (f0[cross.axis1]! + f1[cross.axis1]!)
-                  : (f0 ?? f1)![cross.axis1]!;
-              const b2 =
-                f0 && f1
-                  ? 0.5 * (f0[cross.axis2]! + f1[cross.axis2]!)
-                  : (f0 ?? f1)![cross.axis2]!;
-              const w1 = cross.sign1 > 0 ? Math.max(b1, 0) : Math.max(-b1, 0);
-              const w2 = cross.sign2 > 0 ? Math.max(b2, 0) : Math.max(-b2, 0);
-              k += w1 * w2 * cross.delta;
-            }
+      const it = items[i]!;
+      let k = it.kern0;
+      if (it.kernTerms.length > 0 || it.kernCross.length > 0) {
+        const f0 = fracs[i];
+        const f1 = i + 1 < items.length ? fracs[i + 1] : null;
+        if (f0 || f1) {
+          for (const term of it.kernTerms) {
+            const b =
+              f0 && f1
+                ? 0.5 * (f0[term.axis]! + f1[term.axis]!)
+                : (f0 ?? f1)![term.axis]!;
+            k += b < 0 ? -b * term.neg : b * term.pos;
+          }
+          for (const cross of it.kernCross) {
+            const b1 =
+              f0 && f1
+                ? 0.5 * (f0[cross.axis1]! + f1[cross.axis1]!)
+                : (f0 ?? f1)![cross.axis1]!;
+            const b2 =
+              f0 && f1
+                ? 0.5 * (f0[cross.axis2]! + f1[cross.axis2]!)
+                : (f0 ?? f1)![cross.axis2]!;
+            const w1 = cross.sign1 > 0 ? Math.max(b1, 0) : Math.max(-b1, 0);
+            const w2 = cross.sign2 > 0 ? Math.max(b2, 0) : Math.max(-b2, 0);
+            k += w1 * w2 * cross.delta;
           }
         }
-        adv += k;
-        advances[i] = adv;
       }
+      adv += k;
+      advances[i] = adv;
       totalAdv += adv;
     }
 
-    const lineW = fixedColW > 0 ? items.length * fixedColW : totalAdv * scale;
+    // Typographic full justification: preserve exact intra-word kerning, flex word
+    // spaces first, and fall back to even micro-tracking on spaceless lines.
+    if (justifyW > 0 && items.length > 1) {
+      const targetAdv = justifyW / scale;
+      let slack = targetAdv - totalAdv;
+      let spaceCount = 0;
+      for (let i = 1; i < items.length - 1; i++) {
+        if (items[i]!.isSpace) spaceCount++;
+      }
+      if (spaceCount > 0) {
+        const minSpace = face.upem * 0.2;
+        const maxExtra = face.upem * 0.85;
+        const perSpace = Math.min(maxExtra, slack / spaceCount);
+        let used = 0;
+        for (let i = 1; i < items.length - 1; i++) {
+          if (!items[i]!.isSpace) continue;
+          const next = Math.max(minSpace, advances[i]! + perSpace);
+          used += next - advances[i]!;
+          advances[i] = next;
+        }
+        slack -= used;
+      }
+      if (Math.abs(slack) > 0.5) {
+        const perGap = slack / (items.length - 1);
+        for (let i = 0; i < items.length - 1; i++) {
+          advances[i] = advances[i]! + perGap;
+        }
+      }
+      totalAdv = targetAdv;
+    }
+
+    const lineW = totalAdv * scale;
     const originX = centerX - lineW * 0.5;
     let penX = 0;
     for (let i = 0; i < items.length; i++) {
       const it = items[i]!;
       const payload = cellsOrCurves[i];
-      const itemOriginX =
-        fixedColW > 0
-          ? originX + i * fixedColW + (fixedColW - advances[i]! * scale) * 0.5
-          : originX;
-      const itemPenX = fixedColW > 0 ? 0 : penX;
       if (payload) {
         if (backend === 'gpu') {
           const cell = payload as ReturnType<MorphCache['ensure']>;
@@ -707,9 +731,9 @@ async function main(): Promise<void> {
           if (f) cell.frac.set(f);
           const draw: GlyphDraw = {
             cell,
-            penX: itemPenX,
+            penX,
             penY: 0,
-            originX: itemOriginX,
+            originX,
             originY,
             scale,
             baseline,
@@ -720,9 +744,9 @@ async function main(): Promise<void> {
           if (recordXray) xrayDraws.push({ glyphId: it.glyphId, draw });
         } else {
           const draw: DirectGlyphDraw = {
-            penX: itemPenX,
+            penX,
             penY: 0,
-            originX: itemOriginX,
+            originX,
             originY,
             scale,
             baseline,
@@ -812,21 +836,22 @@ async function main(): Promise<void> {
         y += subEm * 1.55;
       }
     } else if (scene === 'stress') {
-      // Always 216 live glyphs with real proportional spacing & variable kerning,
-      // reflowed cleanly to portrait / tablet / desktop line lengths.
+      // Full-justified 200+ glyph live specimen block with real intra-word variable kerning.
       const cols = cssW < 540 ? 12 : cssW < 900 ? 18 : 36;
       const rows = Math.ceil(STRESS_CHAR_STREAM.length / cols);
       const rowLines: PlacedItem[][] = [];
       let maxRowAdv = face.upem;
       for (let r = 0; r < rows; r++) {
-        const items = lookupString(STRESS_CHAR_STREAM.slice(r * cols, (r + 1) * cols));
+        const slice = STRESS_CHAR_STREAM.slice(r * cols, (r + 1) * cols).trim();
+        const items = lookupString(slice);
         rowLines.push(items);
         const adv = items.reduce((s, it) => s + it.defAdv + it.kern0, 0);
         if (adv > maxRowAdv) maxRowAdv = adv;
       }
-      const emByW = (maxLinePx / (maxRowAdv * 1.12)) * face.upem;
+      const emByW = (maxLinePx / (maxRowAdv * 1.08)) * face.upem;
       const emByH = usableH / (rows * 1.42);
       const emPx = Math.max(12, Math.min(emByW, emByH, 42));
+      const justifyW = Math.min(maxLinePx, (maxRowAdv / face.upem) * emPx * 1.04);
       const rowStep = Math.min(usableH / rows, emPx * 1.42);
       const totalH = rows * rowStep;
       let y = topPad + Math.max(0, (usableH - totalH) * 0.5);
@@ -846,6 +871,7 @@ async function main(): Promise<void> {
           false,
           counters,
           true,
+          justifyW,
         );
         y += rowStep;
       }
