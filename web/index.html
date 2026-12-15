@@ -11,17 +11,17 @@
     <style>
       :root {
         color-scheme: dark;
-        --bg: #03070d;
-        --glass: rgba(5, 16, 28, 0.56);
-        --glass-strong: rgba(5, 16, 28, 0.84);
-        --line: rgba(118, 224, 255, 0.22);
-        --line-bright: rgba(130, 235, 255, 0.58);
-        --text: #e6f7ff;
-        --muted: rgba(145, 206, 228, 0.62);
-        --cyan: #5ee7ff;
-        --cyan-glow: rgba(94, 231, 255, 0.22);
-        --cpu: #ff5c7c;
-        --cpu-glow: rgba(255, 92, 124, 0.22);
+        --bg: #111214;
+        --glass: rgba(24, 25, 28, 0.72);
+        --glass-strong: rgba(24, 25, 28, 0.9);
+        --line: rgba(255, 255, 255, 0.09);
+        --line-bright: rgba(255, 255, 255, 0.22);
+        --text: #e6e7ea;
+        --muted: #848890;
+        --hi: #f5f6f8;
+        --mid: #a8acb3;
+        --good: #4ade80;
+        --bad: #f87171;
         --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
         --sans: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
       }
@@ -44,7 +44,7 @@
         position: relative;
         width: 100%;
         height: 100%;
-        background: radial-gradient(ellipse 75% 65% at 50% 48%, #071929 0%, #030810 62%, #020408 100%);
+        background: radial-gradient(ellipse 75% 65% at 50% 48%, #18191c 0%, #111214 68%, #0d0e10 100%);
       }
       #gl {
         display: block;
@@ -56,15 +56,15 @@
         cursor: crosshair;
       }
 
-      /* Clean deep-space backdrop — zero circles or brackets competing with type */
+      /* Subtle neutral graphite grid */
       .hud-grid {
         position: absolute;
         inset: 0;
         pointer-events: none;
         z-index: 2;
         background-image:
-          linear-gradient(rgba(140, 210, 240, 0.022) 1px, transparent 1px),
-          linear-gradient(90deg, rgba(140, 210, 240, 0.022) 1px, transparent 1px);
+          linear-gradient(rgba(255, 255, 255, 0.022) 1px, transparent 1px),
+          linear-gradient(90deg, rgba(255, 255, 255, 0.022) 1px, transparent 1px);
         background-size: 72px 72px;
         mask-image: radial-gradient(ellipse 68% 68% at 50% 50%, rgba(0, 0, 0, 0.45) 0%, transparent 100%);
         -webkit-mask-image: radial-gradient(ellipse 68% 68% at 50% 50%, rgba(0, 0, 0, 0.45) 0%, transparent 100%);
@@ -72,7 +72,7 @@
 
       /* Crisp borderless floating HUD surface */
       .hud-panel {
-        background: rgba(4, 10, 18, 0.48);
+        background: var(--glass);
         border: none;
         border-radius: 6px;
         backdrop-filter: blur(12px);
@@ -106,14 +106,14 @@
         text-decoration: none;
       }
       .links a:hover {
-        color: var(--cyan);
+        color: var(--hi);
       }
 
       /* Precision segmented pills */
       .seg {
         display: inline-flex;
         padding: 2px;
-        background: rgba(255, 255, 255, 0.04);
+        background: rgba(255, 255, 255, 0.045);
         border: none;
         border-radius: 6px;
         gap: 2px;
@@ -136,16 +136,16 @@
         color: var(--text);
       }
       .seg button.active {
-        background: rgba(94, 231, 255, 0.14);
-        color: var(--cyan);
+        background: rgba(255, 255, 255, 0.14);
+        color: var(--hi);
       }
       .seg button.active.gpu {
-        background: rgba(94, 231, 255, 0.16);
-        color: var(--cyan);
+        background: rgba(74, 222, 128, 0.14);
+        color: var(--good);
       }
       .seg button.active.cpu {
-        background: rgba(255, 92, 124, 0.18);
-        color: var(--cpu);
+        background: rgba(248, 113, 113, 0.16);
+        color: var(--bad);
       }
 
       /* Live optical telemetry + sparkline */
@@ -174,19 +174,17 @@
         white-space: nowrap;
       }
       .stat .v.good {
-        color: var(--cyan);
-        text-shadow: 0 0 8px rgba(94, 231, 255, 0.45);
+        color: var(--good);
       }
       .stat .v.warn {
-        color: var(--cpu);
-        text-shadow: 0 0 8px rgba(255, 92, 124, 0.45);
+        color: var(--bad);
       }
       #spark {
         display: block;
         width: 116px;
         height: 26px;
         border-radius: 4px;
-        background: rgba(2, 10, 18, 0.55);
+        background: rgba(0, 0, 0, 0.28);
       }
 
       /* Bottom floating dock */
@@ -223,11 +221,11 @@
         flex-shrink: 0;
       }
       .btn:hover {
-        background: rgba(94, 231, 255, 0.12);
+        background: rgba(255, 255, 255, 0.11);
       }
       .btn.on {
-        background: rgba(94, 231, 255, 0.16);
-        color: var(--cyan);
+        background: rgba(255, 255, 255, 0.15);
+        color: var(--hi);
       }
 
       /* Spatial axis console popover (desktop) / slide-up sheet (phone) */
@@ -245,11 +243,11 @@
         overflow-y: auto;
         -webkit-overflow-scrolling: touch;
         background: var(--glass-strong);
-        border: 1px solid rgba(130, 220, 255, 0.1);
+        border: 1px solid var(--line);
         border-radius: 8px;
         backdrop-filter: blur(16px);
         -webkit-backdrop-filter: blur(16px);
-        box-shadow: 0 12px 36px rgba(0, 0, 0, 0.5);
+        box-shadow: 0 12px 36px rgba(0, 0, 0, 0.45);
         transition: transform 160ms ease, opacity 160ms ease;
       }
       .sheet.closed {
@@ -263,7 +261,7 @@
         justify-content: space-between;
         gap: 8px;
         padding-bottom: 6px;
-        border-bottom: 1px solid rgba(94, 231, 255, 0.14);
+        border-bottom: 1px solid rgba(255, 255, 255, 0.08);
       }
       .sheet-head .meta {
         font-size: 10px;
@@ -282,16 +280,16 @@
       .text-input {
         width: 100%;
         padding: 7px 9px;
-        border: 1px solid rgba(94, 231, 255, 0.22);
-        background: rgba(2, 10, 18, 0.65);
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        border-radius: 4px;
+        background: rgba(0, 0, 0, 0.28);
         color: var(--text);
         font: 12.5px/1.2 var(--mono);
         letter-spacing: 0.04em;
         outline: none;
       }
       .text-input:focus {
-        border-color: var(--cyan);
-        box-shadow: 0 0 10px rgba(94, 231, 255, 0.2);
+        border-color: rgba(255, 255, 255, 0.32);
       }
       .axes {
         display: flex;
@@ -316,8 +314,7 @@
         user-select: none;
       }
       .axis-row.pinned label {
-        color: var(--cyan);
-        text-shadow: 0 0 8px rgba(94, 231, 255, 0.55);
+        color: var(--hi);
         cursor: pointer;
       }
       .axis-row.pinned label:hover {
@@ -327,7 +324,7 @@
         width: 100%;
         height: 22px;
         margin: 0;
-        accent-color: var(--cyan);
+        accent-color: #d4d6db;
         cursor: pointer;
       }
       .axis-row .val {
@@ -346,8 +343,8 @@
         display: grid;
         place-items: center;
         z-index: 10;
-        background: rgba(3, 7, 13, 0.95);
-        color: var(--cpu);
+        background: rgba(17, 18, 20, 0.96);
+        color: var(--text);
         padding: 24px;
         text-align: center;
         font-size: 13px;
@@ -362,9 +359,10 @@
         z-index: 9;
         display: grid;
         place-items: center;
-        border: 1px dashed var(--cyan);
-        background: rgba(3, 12, 22, 0.82);
-        color: var(--cyan);
+        border: 1px dashed rgba(255, 255, 255, 0.35);
+        border-radius: 8px;
+        background: rgba(17, 18, 20, 0.85);
+        color: var(--hi);
         font-size: 13px;
         letter-spacing: 0.14em;
         text-transform: uppercase;
@@ -398,7 +396,7 @@
           justify-content: space-between;
           gap: 6px;
           padding-top: 5px;
-          border-top: 1px solid rgba(94, 231, 255, 0.1);
+          border-top: 1px solid rgba(255, 255, 255, 0.08);
         }
         .stat .k {
           font-size: 8px;
@@ -478,13 +476,13 @@
             <span class="k">Glyphs</span>
             <span class="v" id="m-glyphs">0</span>
           </div>
-          <canvas id="spark" width="116" height="26" title="Rolling frame time (cyan = GPU Morph, red = CPU Re-instance)"></canvas>
+          <canvas id="spark" width="116" height="26" title="Rolling frame time (green = GPU Morph, red = CPU Re-instance)"></canvas>
         </div>
       </header>
 
       <aside id="drawer" class="sheet closed">
         <div class="sheet-head">
-          <div class="meta"><b id="font-name" style="color:var(--cyan)">Roboto Flex</b> · <span id="font-meta">Loading…</span></div>
+          <div class="meta"><b id="font-name" style="color:var(--hi)">Roboto Flex</b> · <span id="font-meta">Loading…</span></div>
           <div class="sheet-actions">
             <button id="btn-load" class="btn" style="padding:4px 7px;font-size:10px">.ttf</button>
             <button id="btn-reset" class="btn" style="padding:4px 7px;font-size:10px">Reset</button>
@@ -502,7 +500,7 @@
           <b>X-RAY:</b> Drag any control handle to sculpt the GPU delta buffer live (0 rebuilds).
         </p>
         <p class="hint-note">
-          Drag sliders live while playing · tap a lit cyan axis tag to release · drop any variable <code>.ttf</code>.
+          Drag sliders live while playing · tap a bright axis tag to release · drop any variable <code>.ttf</code>.
         </p>
       </aside>
 

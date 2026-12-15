@@ -325,7 +325,7 @@ async function main(): Promise<void> {
       const s = sparkBuf[i]!;
       const norm = Math.min(1, s.ms / maxScaleMs);
       const bh = Math.max(2, norm * (h - 4));
-      sparkCtx.fillStyle = s.mode === 'gpu' ? '#5ee7ff' : '#ff5c7c';
+      sparkCtx.fillStyle = s.mode === 'gpu' ? '#4ade80' : '#f87171';
       sparkCtx.fillRect(i * barW, h - bh - 1, Math.max(1, barW - 0.5), bh);
     }
   };
@@ -654,7 +654,7 @@ async function main(): Promise<void> {
         animClock,
         0,
         0.55,
-        [0.91, 0.98, 1.0],
+        [0.92, 0.925, 0.935],
         1.0,
         false,
         counters,
@@ -663,8 +663,8 @@ async function main(): Promise<void> {
 
       for (let r = 0; r < waveLines.length; r++) {
         const lineItems = lookupString(waveLines[r]!);
-        const col: [number, number, number] =
-          r === 0 ? [0.64, 0.91, 1.0] : r === 1 ? [0.46, 0.76, 0.90] : [0.34, 0.60, 0.76];
+        const shade = r === 0 ? 0.74 : r === 1 ? 0.56 : 0.42;
+        const col: [number, number, number] = [shade, shade + 0.005, shade + 0.01];
         drawLine(
           lineItems,
           centerX,
@@ -696,7 +696,7 @@ async function main(): Promise<void> {
       for (let r = 0; r < rows; r++) {
         const slice = STRESS_CHAR_STREAM.slice(r * cols, (r + 1) * cols);
         const rowItems = lookupString(slice);
-        const depth = 0.62 + 0.34 * Math.sin((r / Math.max(1, rows - 1)) * Math.PI);
+        const depth = 0.52 + 0.36 * Math.sin((r / Math.max(1, rows - 1)) * Math.PI);
         drawLine(
           rowItems,
           centerX,
@@ -705,7 +705,7 @@ async function main(): Promise<void> {
           animClock,
           r * 0.85,
           0.22,
-          [depth * 0.72, depth * 0.96, 1.0],
+          [depth, depth + 0.005, depth + 0.01],
           1.0,
           false,
           counters,

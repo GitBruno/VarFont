@@ -206,8 +206,8 @@ export class MorphRenderer {
   private timerExt: { TIME_ELAPSED_EXT: number; GPU_DISJOINT_EXT: number } | null = null;
   private activeQuery: WebGLQuery | null = null;
   private pendingQueries: WebGLQuery[] = [];
-  /** Canvas clear color (deep optical-void blue-black). */
-  bgColor: [number, number, number] = [0.014, 0.031, 0.055];
+  /** Canvas clear color (matte studio graphite #111214). */
+  bgColor: [number, number, number] = [0.067, 0.071, 0.078];
   private cpuCovTex: WebGLTexture | null = null;
   private cpuCovFbo: WebGLFramebuffer | null = null;
   private cpuTexW = 0;
