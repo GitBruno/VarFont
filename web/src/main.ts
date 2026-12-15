@@ -54,12 +54,21 @@ interface KernTerm {
   pos: number;
 }
 
+interface KernCross {
+  axis1: number;
+  sign1: 1 | -1;
+  axis2: number;
+  sign2: 1 | -1;
+  delta: number;
+}
+
 interface PlacedItem {
   glyphId: number;
   isSpace: boolean;
   defAdv: number;
   kern0: number;
   kernTerms: KernTerm[];
+  kernCross: KernCross[];
 }
 
 function showError(msg: string): void {
@@ -148,11 +157,14 @@ async function main(): Promise<void> {
       defAdv: g.rawAdvance || face.upem * 0.45,
       kern0: g.kern,
       kernTerms: [],
+      kernCross: [],
     }));
 
     // Capture variable GPOS kerning deltas once per axis at min/max extremes
-    // so live morphing gets true variable kerning with 0 HarfBuzz calls/frame.
+    // plus wght×wdth quadrant cross-terms so multi-axis kerning never overshoots.
     const probe = [...defaults];
+    const axisNeg: Array<number[] | null> = new Array(face.axes.length).fill(null);
+    const axisPos: Array<number[] | null> = new Array(face.axes.length).fill(null);
     for (let a = 0; a < face.axes.length; a++) {
       const ax = face.axes[a]!;
       let negKerns: number[] | null = null;
@@ -168,12 +180,50 @@ async function main(): Promise<void> {
         if (laid.length === out.length) posKerns = laid.map((g) => g.kern);
       }
       probe[a] = ax.default;
+      axisNeg[a] = negKerns;
+      axisPos[a] = posKerns;
       for (let i = 0; i < out.length; i++) {
         const it = out[i]!;
         const dNeg = negKerns ? negKerns[i]! - it.kern0 : 0;
         const dPos = posKerns ? posKerns[i]! - it.kern0 : 0;
         if (Math.abs(dNeg) > 0.5 || Math.abs(dPos) > 0.5) {
           it.kernTerms.push({ axis: a, neg: dNeg, pos: dPos });
+        }
+      }
+    }
+
+    // Add wght × wdth corner coupling (4 quadrants) so simultaneous bold+wide
+    // or thin+condensed pairs match HarfBuzz exactly instead of double-adding deltas.
+    const iWght = axisIndexByTag.get('wght');
+    const iWdth = axisIndexByTag.get('wdth');
+    if (iWght !== undefined && iWdth !== undefined) {
+      const ax1 = face.axes[iWght]!;
+      const ax2 = face.axes[iWdth]!;
+      const signs: Array<1 | -1> = [-1, 1];
+      for (const s1 of signs) {
+        const v1 = s1 < 0 ? ax1.min : ax1.max;
+        if (Math.abs(v1 - ax1.default) < 1e-4) continue;
+        const k1Arr = s1 < 0 ? axisNeg[iWght] : axisPos[iWght];
+        for (const s2 of signs) {
+          const v2 = s2 < 0 ? ax2.min : ax2.max;
+          if (Math.abs(v2 - ax2.default) < 1e-4) continue;
+          const k2Arr = s2 < 0 ? axisNeg[iWdth] : axisPos[iWdth];
+          probe[iWght] = v1;
+          probe[iWdth] = v2;
+          const corner = face.layout(str, probe);
+          probe[iWght] = ax1.default;
+          probe[iWdth] = ax2.default;
+          if (corner.length !== out.length) continue;
+          for (let i = 0; i < out.length; i++) {
+            const it = out[i]!;
+            const k1 = k1Arr ? k1Arr[i]! : it.kern0;
+            const k2 = k2Arr ? k2Arr[i]! : it.kern0;
+            const predicted = k1 + k2 - it.kern0;
+            const residual = corner[i]!.kern - predicted;
+            if (Math.abs(residual) > 0.5) {
+              it.kernCross.push({ axis1: iWght, sign1: s1, axis2: iWdth, sign2: s2, delta: residual });
+            }
+          }
         }
       }
     }
@@ -607,7 +657,7 @@ async function main(): Promise<void> {
       if (fixedColW === 0) {
         const it = items[i]!;
         let k = it.kern0;
-        if (it.kernTerms.length > 0) {
+        if (it.kernTerms.length > 0 || it.kernCross.length > 0) {
           const f0 = fracs[i];
           const f1 = i + 1 < items.length ? fracs[i + 1] : null;
           if (f0 || f1) {
@@ -617,6 +667,19 @@ async function main(): Promise<void> {
                   ? 0.5 * (f0[term.axis]! + f1[term.axis]!)
                   : (f0 ?? f1)![term.axis]!;
               k += b < 0 ? -b * term.neg : b * term.pos;
+            }
+            for (const cross of it.kernCross) {
+              const b1 =
+                f0 && f1
+                  ? 0.5 * (f0[cross.axis1]! + f1[cross.axis1]!)
+                  : (f0 ?? f1)![cross.axis1]!;
+              const b2 =
+                f0 && f1
+                  ? 0.5 * (f0[cross.axis2]! + f1[cross.axis2]!)
+                  : (f0 ?? f1)![cross.axis2]!;
+              const w1 = cross.sign1 > 0 ? Math.max(b1, 0) : Math.max(-b1, 0);
+              const w2 = cross.sign2 > 0 ? Math.max(b2, 0) : Math.max(-b2, 0);
+              k += w1 * w2 * cross.delta;
             }
           }
         }
@@ -749,23 +812,29 @@ async function main(): Promise<void> {
         y += subEm * 1.55;
       }
     } else if (scene === 'stress') {
-      // Always 216 live glyphs, reflowed cleanly to portrait / tablet / desktop aspect.
+      // Always 216 live glyphs with real proportional spacing & variable kerning,
+      // reflowed cleanly to portrait / tablet / desktop line lengths.
       const cols = cssW < 540 ? 12 : cssW < 900 ? 18 : 36;
       const rows = Math.ceil(STRESS_CHAR_STREAM.length / cols);
-      const colW = Math.min(maxLinePx / cols, 36);
-      const emByW = colW / 0.84;
-      const emByH = usableH / (rows * 1.38);
-      const emPx = Math.max(12, Math.min(emByW, emByH, 38));
-      const rowStep = Math.min(usableH / rows, emPx * 1.38);
+      const rowLines: PlacedItem[][] = [];
+      let maxRowAdv = face.upem;
+      for (let r = 0; r < rows; r++) {
+        const items = lookupString(STRESS_CHAR_STREAM.slice(r * cols, (r + 1) * cols));
+        rowLines.push(items);
+        const adv = items.reduce((s, it) => s + it.defAdv + it.kern0, 0);
+        if (adv > maxRowAdv) maxRowAdv = adv;
+      }
+      const emByW = (maxLinePx / (maxRowAdv * 1.12)) * face.upem;
+      const emByH = usableH / (rows * 1.42);
+      const emPx = Math.max(12, Math.min(emByW, emByH, 42));
+      const rowStep = Math.min(usableH / rows, emPx * 1.42);
       const totalH = rows * rowStep;
       let y = topPad + Math.max(0, (usableH - totalH) * 0.5);
 
       for (let r = 0; r < rows; r++) {
-        const slice = STRESS_CHAR_STREAM.slice(r * cols, (r + 1) * cols);
-        const rowItems = lookupString(slice);
         const depth = 0.52 + 0.36 * Math.sin((r / Math.max(1, rows - 1)) * Math.PI);
         drawLine(
-          rowItems,
+          rowLines[r]!,
           centerX,
           y,
           emPx,
@@ -776,8 +845,7 @@ async function main(): Promise<void> {
           1.0,
           false,
           counters,
-          false,
-          colW,
+          true,
         );
         y += rowStep;
       }

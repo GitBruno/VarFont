@@ -2,6 +2,7 @@ import {
   Blob,
   Buffer,
   Face,
+  Feature,
   Font,
   Variation,
   shape,
@@ -207,13 +208,19 @@ export async function loadFontFaceFromBuffer(
     return { curves, advance };
   };
 
+  const noLigatures = [
+    new Feature('liga', 0),
+    new Feature('clig', 0),
+    new Feature('dlig', 0),
+  ];
+
   const layout = (text: string, designValues: number[]): PlacedGlyph[] => {
     const vars = axes.map((ax, i) => new Variation(ax.tag, designValues[i] ?? ax.default));
     font.setVariations(vars);
     const buffer = new Buffer();
     buffer.addText(text);
     buffer.guessSegmentProperties();
-    shape(font, buffer);
+    shape(font, buffer, noLigatures);
     const infos = buffer.getGlyphInfos();
     const positions = buffer.getGlyphPositions();
     const out: PlacedGlyph[] = [];
