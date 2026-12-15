@@ -199,8 +199,8 @@ export class MorphRenderer {
   frameDraws = 0;
   frameTermSum = 0;
   frameUniqueGlyphs = 0;
-  /** Canvas clear color (default obsidian dark). */
-  bgColor: [number, number, number] = [0.043, 0.051, 0.067];
+  /** Canvas clear color (deep optical-void blue-black). */
+  bgColor: [number, number, number] = [0.014, 0.031, 0.055];
   private cpuCovTex: WebGLTexture | null = null;
   private cpuCovFbo: WebGLFramebuffer | null = null;
   private cpuTexW = 0;

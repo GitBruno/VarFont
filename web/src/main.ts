@@ -12,20 +12,25 @@ type SceneMode = 'wave' | 'stress' | 'xray';
 
 const PRIMARY_AXES = ['wght', 'wdth', 'opsz', 'GRAD', 'slnt'];
 
-const WAVE_LINES = [
+const WAVE_LINES_DESKTOP = [
   'Axis drags become GPU uniforms — zero curve rebuilds.',
   'Sphinx of black quartz, judge my vow. 0123456789',
   'Hamburgefonstiv · Exact-area analytic coverage',
 ];
 
-const STRESS_ROWS = [
-  'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789',
-  'abcdefghijklmnopqrstuvwxyz0123456789',
-  'VarFont GPU Knot-Lattice Morph 2026!',
-  'Sphinx of black quartz judge my vow.',
-  'Pack my box with five dozen liquor!!',
-  'Hamburgefonstiv & The Quick BrownFox',
+const WAVE_LINES_MOBILE = [
+  'Axis drags → GPU uniforms.',
+  'Zero curve rebuilds per frame.',
+  'Sphinx of black quartz · 012345',
 ];
+
+const STRESS_CHAR_STREAM =
+  'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789' +
+  'abcdefghijklmnopqrstuvwxyz0123456789' +
+  'VarFont GPU Knot-Lattice Morph 2026!' +
+  'Sphinx of black quartz judge my vow.' +
+  'Pack my box with five dozen liquor!!' +
+  'Hamburgefonstiv & The Quick BrownFox';
 
 interface AxisSliderRef {
   tag: string;
@@ -68,6 +73,7 @@ async function main(): Promise<void> {
   const btnPlay = document.getElementById('btn-play') as HTMLButtonElement;
   const btnLcd = document.getElementById('btn-lcd') as HTMLButtonElement;
   const btnDrawer = document.getElementById('btn-drawer') as HTMLButtonElement;
+  const btnCloseSheet = document.getElementById('btn-close-sheet') as HTMLButtonElement;
   const btnReset = document.getElementById('btn-reset') as HTMLButtonElement;
   const btnLoad = document.getElementById('btn-load') as HTMLButtonElement;
   const btnMoreAxes = document.getElementById('btn-more-axes') as HTMLButtonElement;
@@ -317,7 +323,7 @@ async function main(): Promise<void> {
       const s = sparkBuf[i]!;
       const norm = Math.min(1, s.ms / maxScaleMs);
       const bh = Math.max(2, norm * (h - 4));
-      sparkCtx.fillStyle = s.mode === 'gpu' ? '#34d399' : '#fb7185';
+      sparkCtx.fillStyle = s.mode === 'gpu' ? '#5ee7ff' : '#ff5c7c';
       sparkCtx.fillRect(i * barW, h - bh - 1, Math.max(1, barW - 0.5), bh);
     }
   };
@@ -352,8 +358,12 @@ async function main(): Promise<void> {
     syncButtons();
   });
   btnDrawer.addEventListener('click', () => {
-    const open = drawer.classList.toggle('closed');
-    btnDrawer.classList.toggle('on', !open);
+    const closed = drawer.classList.toggle('closed');
+    btnDrawer.classList.toggle('on', !closed);
+  });
+  btnCloseSheet.addEventListener('click', () => {
+    drawer.classList.add('closed');
+    btnDrawer.classList.remove('on');
   });
   btnMoreAxes.addEventListener('click', () => {
     extraAxesOpen = !extraAxesOpen;
@@ -609,18 +619,30 @@ async function main(): Promise<void> {
     renderer.beginFrame(cssW, cssH, dpr);
     xrayDraws = [];
 
-    const topPad = 76;
-    const botPad = 76;
-    const usableH = Math.max(160, cssH - topPad - botPad);
+    const isPhone = cssW < 680;
+    const sheetOpen = !drawer.classList.contains('closed');
+    const topPad = isPhone ? 104 : 74;
+    const botPad = isPhone && sheetOpen ? Math.min(cssH * 0.46, 360) : 74;
+    const usableH = Math.max(120, cssH - topPad - botPad);
     const centerX = cssW * 0.5;
+    const maxLinePx = Math.max(200, cssW - (isPhone ? 24 : 56));
     const counters = { cpuExtracts: 0, cellBuildsThisFrame: 0, maxCellBuilds: 6 };
 
     if (scene === 'wave') {
       const heroItems = lookupString(heroText);
-      const heroEm = Math.min(Math.max(54, cssW * 0.125), usableH * 0.36, 178);
-      const subEm = Math.min(Math.max(16, cssW * 0.021), 30);
-      const blockH = heroEm * 1.18 + WAVE_LINES.length * subEm * 1.55;
-      let y = topPad + Math.max(0, (usableH - blockH) * 0.45);
+      const heroRefAdv = heroItems.reduce((s, it) => s + it.defAdv, 0) || face.upem;
+      const heroMaxByW = (maxLinePx / (heroRefAdv * 1.28)) * face.upem;
+      const heroEm = Math.max(36, Math.min(heroMaxByW, cssW * 0.16, usableH * 0.36, 172));
+
+      const waveLines = isPhone ? WAVE_LINES_MOBILE : WAVE_LINES_DESKTOP;
+      const longestSubAdv = Math.max(
+        ...waveLines.map((l) => lookupString(l).reduce((s, it) => s + it.defAdv, 0)),
+        face.upem,
+      );
+      const subMaxByW = (maxLinePx / (longestSubAdv * 1.12)) * face.upem;
+      const subEm = Math.max(12.5, Math.min(subMaxByW, isPhone ? 18 : 28));
+      const blockH = heroEm * 1.18 + waveLines.length * subEm * 1.55;
+      let y = topPad + Math.max(0, (usableH - blockH) * 0.46);
 
       drawLine(
         heroItems,
@@ -630,16 +652,17 @@ async function main(): Promise<void> {
         animClock,
         0,
         0.55,
-        [0.96, 0.97, 1.0],
+        [0.91, 0.98, 1.0],
         1.0,
         false,
         counters,
       );
-      y += heroEm * 1.24;
+      y += heroEm * 1.22;
 
-      for (let r = 0; r < WAVE_LINES.length; r++) {
-        const lineItems = lookupString(WAVE_LINES[r]!);
-        const shade = r === 0 ? 0.88 : r === 1 ? 0.72 : 0.58;
+      for (let r = 0; r < waveLines.length; r++) {
+        const lineItems = lookupString(waveLines[r]!);
+        const col: [number, number, number] =
+          r === 0 ? [0.64, 0.91, 1.0] : r === 1 ? [0.46, 0.76, 0.90] : [0.34, 0.60, 0.76];
         drawLine(
           lineItems,
           centerX,
@@ -648,7 +671,7 @@ async function main(): Promise<void> {
           animClock,
           1.4 + r * 1.15,
           0.18,
-          [shade, shade + 0.02, shade + 0.05],
+          col,
           1.0,
           false,
           counters,
@@ -657,18 +680,21 @@ async function main(): Promise<void> {
         y += subEm * 1.55;
       }
     } else if (scene === 'stress') {
-      const rows = STRESS_ROWS.length;
-      const cols = STRESS_ROWS[0]!.length;
-      const colW = Math.min((cssW - 48) / cols, 36);
-      const emByW = colW / 0.82;
-      const emByH = usableH / (rows * 1.42);
-      const emPx = Math.max(14, Math.min(emByW, emByH, 40));
-      const totalH = rows * emPx * 1.4;
+      // Always 216 live glyphs, reflowed cleanly to portrait / tablet / desktop aspect.
+      const cols = cssW < 540 ? 12 : cssW < 900 ? 18 : 36;
+      const rows = Math.ceil(STRESS_CHAR_STREAM.length / cols);
+      const colW = Math.min(maxLinePx / cols, 36);
+      const emByW = colW / 0.84;
+      const emByH = usableH / (rows * 1.38);
+      const emPx = Math.max(12, Math.min(emByW, emByH, 38));
+      const rowStep = Math.min(usableH / rows, emPx * 1.38);
+      const totalH = rows * rowStep;
       let y = topPad + Math.max(0, (usableH - totalH) * 0.5);
 
       for (let r = 0; r < rows; r++) {
-        const rowItems = lookupString(STRESS_ROWS[r]!);
-        const tint = 0.82 + 0.16 * Math.sin(r * 0.9);
+        const slice = STRESS_CHAR_STREAM.slice(r * cols, (r + 1) * cols);
+        const rowItems = lookupString(slice);
+        const depth = 0.62 + 0.34 * Math.sin((r / Math.max(1, rows - 1)) * Math.PI);
         drawLine(
           rowItems,
           centerX,
@@ -677,21 +703,23 @@ async function main(): Promise<void> {
           animClock,
           r * 0.85,
           0.22,
-          [tint, 0.94, 1.0],
+          [depth * 0.72, depth * 0.96, 1.0],
           1.0,
           false,
           counters,
           false,
           colW,
         );
-        y += emPx * 1.4;
+        y += rowStep;
       }
     } else {
       // X-Ray Hull mode: 1–3 giant editable glyphs rendered via bezier.frag.glsl
-      const sampleStr = (heroText.trim() || 'Var').slice(0, 3);
+      const sampleStr = (heroText.trim() || 'Var').slice(0, isPhone ? 2 : 3);
       const items = lookupString(sampleStr);
-      const emPx = Math.min(cssW * 0.36, usableH * 0.78, 380);
-      const y = topPad + (usableH - emPx) * 0.45;
+      const refAdv = items.reduce((s, it) => s + it.defAdv, 0) || face.upem;
+      const emByW = (maxLinePx / (refAdv * 1.2)) * face.upem;
+      const emPx = Math.min(emByW, usableH * 0.78, 360);
+      const y = topPad + Math.max(0, (usableH - emPx) * 0.45);
       drawLine(
         items,
         centerX,
