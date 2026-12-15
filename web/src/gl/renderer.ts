@@ -849,34 +849,58 @@ export class MorphRenderer {
     }
     if (!(maxX > minX && maxY > minY)) return;
 
-    // Coverage cell in device pixels, scaled by adaptive quality.
-    // 512 was tuned for 1080p; word-mode glyphs on 4K are ~2–4× that.
-    // adaptQuality() still throttles toward 60 fps if fill gets expensive.
+    // Exact device-pixel-locked subpixel rasterization:
+    // Snap ONLY the FBO bounding box [dx0,dx1] x [dy0,dy1] to integer device
+    // pixels, and bake the continuous subpixel offset (penDevX - dx0,
+    // dy1 - penDevY) directly into Pass 1's uOrigin. That way the analytic
+    // coverage shader evaluates every curve at its exact subpixel screen
+    // coordinate and blits 1:1 onto integer pixels with zero snapping jitter.
+    const penDevX = (draw.originX + draw.penX * scale) * dpr;
+    const penDevY = (draw.originY + draw.baseline - draw.penY * scale) * dpr;
     const cellW0 = (maxX - minX) * scale * dpr;
     const cellH0 = (maxY - minY) * scale * dpr;
     const maxDim = 2048;
     let covScale = useWire ? 1 : this.quality;
     const capped = Math.max(cellW0, cellH0) * covScale;
     if (capped > maxDim) covScale *= maxDim / capped;
-    const cellW = Math.max(1, Math.ceil(cellW0 * covScale) + pad * 2);
-    const cellH = Math.max(1, Math.ceil(cellH0 * covScale) + pad * 2);
     const sx = scale * dpr * covScale;
     const sy = scale * dpr * covScale;
-    // LCD only pays off on small 1:1 cells (TUI / body). Wordmark and
-    // downscaled coverage stay grayscale — same cost as before.
     const oneToOne = !useWire && covScale === 1;
+
+    let dx0: number, dy0: number, dx1: number, dy1: number;
+    let cellW: number, cellH: number;
+    let originX: number, originY: number;
+    if (covScale === 1) {
+      dx0 = Math.floor(penDevX + minX * sx) - pad;
+      dx1 = Math.ceil(penDevX + maxX * sx) + pad;
+      dy0 = Math.floor(penDevY - maxY * sy) - pad;
+      dy1 = Math.ceil(penDevY - minY * sy) + pad;
+      cellW = Math.max(1, dx1 - dx0);
+      cellH = Math.max(1, dy1 - dy0);
+      originX = penDevX - dx0;
+      originY = dy1 - penDevY;
+    } else {
+      cellW = Math.max(1, Math.ceil(cellW0 * covScale) + pad * 2);
+      cellH = Math.max(1, Math.ceil(cellH0 * covScale) + pad * 2);
+      originX = pad - minX * sx;
+      originY = pad - minY * sy;
+      const quadW = cellW / covScale;
+      const quadH = cellH / covScale;
+      const padDev = pad / covScale;
+      dx0 = penDevX + minX * scale * dpr - padDev;
+      dy1 = penDevY - minY * scale * dpr + padDev;
+      dy0 = dy1 - quadH;
+      dx1 = dx0 + quadW;
+    }
     const useLcd = this.lcd && oneToOne && Math.max(cellW, cellH) <= 256;
     if (useLcd) this.lcdDraws++;
 
     this.ensureCov(g, cellW, cellH);
     this.ensureRecon(2 * g.count);
 
-    const originX = pad - minX * sx;
-    const originY = pad - minY * sy;
-
-    // Repeated instances (e.g. poster marquee) reuse this frame's coverage
-    // when the weights and cell size are unchanged.
-    let key = `${useWire ? 'w' : useLcd ? 'L' : 'f'}${cellW}x${cellH}`;
+    // Repeated instances reuse coverage only when weights, size, AND subpixel
+    // phase all match.
+    let key = `${useWire ? 'w' : useLcd ? 'L' : 'f'}${cellW}x${cellH}@${originX.toFixed(2)},${originY.toFixed(2)}`;
     for (let t = 0; t < g.termN; t++) key += `,${weights[t]}`;
     if (useWire && this.hot?.glyphId === glyphId) key += `h${this.hot.curve}:${this.hot.pt}`;
     if (g.lastKey !== key) {
@@ -971,25 +995,10 @@ export class MorphRenderer {
       gl.disable(gl.SCISSOR_TEST);
     }
 
-    // Composite onto canvas (y-down CSS → clip)
+    // Composite onto canvas (y-down device pixels → clip)
     const canvas = gl.canvas as HTMLCanvasElement;
     const W = canvas.width;
     const H = canvas.height;
-    // Screen quad in device pixels; the coverage cell maps 1:1 (or upscaled by
-    // 1/covScale when the resolution cap kicked in). Floor the layout pen
-    // (native ImVarFont does the same) so a value hovering around n+0.5
-    // cannot dither 1px every frame. The bbox offset stays continuous —
-    // rounding minX/minY is what made morphing outlines wobble.
-    const quadW = cellW / covScale;
-    const quadH = cellH / covScale;
-    const padDev = pad / covScale;
-    const penDevX = (draw.originX + draw.penX * scale) * dpr;
-    const penDevY = (draw.originY + draw.baseline - draw.penY * scale) * dpr;
-    const dx0 = Math.floor(penDevX) + minX * scale * dpr - padDev;
-    const dy1dev = Math.floor(penDevY) - minY * scale * dpr + padDev;
-    const dy0 = dy1dev - quadH;
-    const dx1 = dx0 + quadW;
-    const dy1 = dy1dev;
     const ndcX0 = (dx0 / W) * 2 - 1;
     const ndcX1 = (dx1 / W) * 2 - 1;
     const ndcY0 = 1 - (dy1 / H) * 2;
@@ -1078,25 +1087,49 @@ export class MorphRenderer {
     const pad = useWire ? 12 : 2;
     const scale = draw.scale;
     const dpr = this.dpr;
+    const penDevX = (draw.originX + draw.penX * scale) * dpr;
+    const penDevY = (draw.originY + draw.baseline - draw.penY * scale) * dpr;
     const cellW0 = (maxX - minX) * scale * dpr;
     const cellH0 = (maxY - minY) * scale * dpr;
     const maxDim = 2048;
     let covScale = useWire ? 1 : this.quality;
     const capped = Math.max(cellW0, cellH0) * covScale;
     if (capped > maxDim) covScale *= maxDim / capped;
-    const cellW = Math.max(1, Math.ceil(cellW0 * covScale) + pad * 2);
-    const cellH = Math.max(1, Math.ceil(cellH0 * covScale) + pad * 2);
     const sx = scale * dpr * covScale;
     const sy = scale * dpr * covScale;
     const oneToOne = !useWire && covScale === 1;
+
+    let dx0: number, dy0: number, dx1: number, dy1: number;
+    let cellW: number, cellH: number;
+    let originX: number, originY: number;
+    if (covScale === 1) {
+      dx0 = Math.floor(penDevX + minX * sx) - pad;
+      dx1 = Math.ceil(penDevX + maxX * sx) + pad;
+      dy0 = Math.floor(penDevY - maxY * sy) - pad;
+      dy1 = Math.ceil(penDevY - minY * sy) + pad;
+      cellW = Math.max(1, dx1 - dx0);
+      cellH = Math.max(1, dy1 - dy0);
+      originX = penDevX - dx0;
+      originY = dy1 - penDevY;
+    } else {
+      cellW = Math.max(1, Math.ceil(cellW0 * covScale) + pad * 2);
+      cellH = Math.max(1, Math.ceil(cellH0 * covScale) + pad * 2);
+      originX = pad - minX * sx;
+      originY = pad - minY * sy;
+      const quadW = cellW / covScale;
+      const quadH = cellH / covScale;
+      const padDev = pad / covScale;
+      dx0 = penDevX + minX * scale * dpr - padDev;
+      dy1 = penDevY - minY * scale * dpr + padDev;
+      dy0 = dy1 - quadH;
+      dx1 = dx0 + quadW;
+    }
     const useLcd = this.lcd && oneToOne && Math.max(cellW, cellH) <= 256;
     if (useLcd) this.lcdDraws++;
 
     this.ensureCpuCov(cellW, cellH);
     this.ensureRecon(2 * count);
 
-    const originX = pad - minX * sx;
-    const originY = pad - minY * sy;
     const stride = 2 * count * 4;
     if (this.reconScratch.length < stride) this.reconScratch = new Float32Array(stride);
     const out = this.reconScratch;
@@ -1157,16 +1190,6 @@ export class MorphRenderer {
     const canvas = gl.canvas as HTMLCanvasElement;
     const W = canvas.width;
     const H = canvas.height;
-    const quadW = cellW / covScale;
-    const quadH = cellH / covScale;
-    const padDev = pad / covScale;
-    const penDevX = (draw.originX + draw.penX * scale) * dpr;
-    const penDevY = (draw.originY + draw.baseline - draw.penY * scale) * dpr;
-    const dx0 = Math.floor(penDevX) + minX * scale * dpr - padDev;
-    const dy1dev = Math.floor(penDevY) - minY * scale * dpr + padDev;
-    const dy0 = dy1dev - quadH;
-    const dx1 = dx0 + quadW;
-    const dy1 = dy1dev;
     const ndcX0 = (dx0 / W) * 2 - 1;
     const ndcX1 = (dx1 / W) * 2 - 1;
     const ndcY0 = 1 - (dy1 / H) * 2;

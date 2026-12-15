@@ -233,7 +233,7 @@ async function main(): Promise<void> {
   };
 
   // Evaluate wave axis coordinates for a given time `t` and spatial `phase`.
-  const evalAxes = (t: number, phase: number, out: number[]): void => {
+  const evalAxes = (t: number, phase: number, out: number[], gentleWdth = false): void => {
     if (!playing) {
       for (let i = 0; i < manualDesign.length; i++) out[i] = manualDesign[i]!;
       return;
@@ -250,11 +250,11 @@ async function main(): Promise<void> {
       out[idx] = Math.min(a.max, Math.max(a.min, v));
     };
 
-    waveAxis('wght', 1.65, 0.42, 0.92);
-    waveAxis('wdth', 1.12, 0.31, 0.82);
-    waveAxis('opsz', 0.85, 0.25, 0.90);
-    waveAxis('GRAD', 1.38, 0.36, 0.85);
-    waveAxis('slnt', 0.95, 0.28, 0.85);
+    waveAxis('wght', 1.05, 0.42, 0.90);
+    waveAxis('wdth', 0.72, 0.30, gentleWdth ? 0.32 : 0.78);
+    waveAxis('opsz', 0.58, 0.24, 0.88);
+    waveAxis('GRAD', 0.92, 0.36, 0.85);
+    waveAxis('slnt', 0.65, 0.28, gentleWdth ? 0.55 : 0.85);
 
     // For custom fonts without standard axis tags, animate the first 3 axes gently.
     if (
@@ -267,7 +267,7 @@ async function main(): Promise<void> {
         const a = face.axes[i]!;
         const mid = (a.min + a.max) * 0.5;
         const half = (a.max - a.min) * 0.45;
-        out[i] = mid + half * Math.sin(t * (1.2 + i * 0.35) - phase * 0.35);
+        out[i] = mid + half * Math.sin(t * (0.85 + i * 0.25) - phase * 0.35);
       }
     }
   };
@@ -453,7 +453,9 @@ async function main(): Promise<void> {
 
   syncButtons();
 
-  // Helper to draw a line of text centered at (centerX, baselineY) at emPx.
+  // Helper to draw a line of text centered at (centerX, originY) at emPx.
+  // When `fixedColW` > 0, each glyph is centered in a rock-solid fixed column
+  // (ideal for the 200+ glyph Stress matrix so columns never shift horizontally).
   const scratchDesign: number[] = [];
   const drawLine = (
     items: PlacedItem[],
@@ -467,6 +469,8 @@ async function main(): Promise<void> {
     alpha: number,
     recordXray: boolean,
     counters: { cpuExtracts: number; cellBuildsThisFrame: number; maxCellBuilds: number },
+    gentleWdth = false,
+    fixedColW = 0,
   ): void => {
     const scale = emPx / face.upem;
     const baseline = emPx * 0.8;
@@ -483,7 +487,7 @@ async function main(): Promise<void> {
         totalAdv += it.defAdv;
         continue;
       }
-      evalAxes(timeSec, phaseOffset + i * phaseStep, scratchDesign);
+      evalAxes(timeSec, phaseOffset + i * phaseStep, scratchDesign, gentleWdth);
       if (backend === 'gpu') {
         const cached = morph.cells.get(it.glyphId);
         if (!cached) {
@@ -514,19 +518,24 @@ async function main(): Promise<void> {
       }
     }
 
-    const lineW = totalAdv * scale;
+    const lineW = fixedColW > 0 ? items.length * fixedColW : totalAdv * scale;
     const originX = centerX - lineW * 0.5;
     let penX = 0;
     for (let i = 0; i < items.length; i++) {
       const it = items[i]!;
       const payload = cellsOrCurves[i];
+      const itemOriginX =
+        fixedColW > 0
+          ? originX + i * fixedColW + (fixedColW - advances[i]! * scale) * 0.5
+          : originX;
+      const itemPenX = fixedColW > 0 ? 0 : penX;
       if (payload) {
         if (backend === 'gpu') {
           const draw: GlyphDraw = {
             cell: payload as ReturnType<MorphCache['ensure']>,
-            penX,
+            penX: itemPenX,
             penY: 0,
-            originX,
+            originX: itemOriginX,
             originY,
             scale,
             baseline,
@@ -537,9 +546,9 @@ async function main(): Promise<void> {
           if (recordXray) xrayDraws.push({ glyphId: it.glyphId, draw });
         } else {
           const draw: DirectGlyphDraw = {
-            penX,
+            penX: itemPenX,
             penY: 0,
-            originX,
+            originX: itemOriginX,
             originY,
             scale,
             baseline,
@@ -611,16 +620,18 @@ async function main(): Promise<void> {
           1.0,
           false,
           counters,
+          true,
         );
         y += subEm * 1.55;
       }
     } else if (scene === 'stress') {
       const rows = STRESS_ROWS.length;
       const cols = STRESS_ROWS[0]!.length;
-      const emByW = (cssW - 48) / (cols * 0.72);
-      const emByH = usableH / (rows * 1.38);
-      const emPx = Math.max(14, Math.min(emByW, emByH, 42));
-      const totalH = rows * emPx * 1.36;
+      const colW = Math.min((cssW - 48) / cols, 36);
+      const emByW = colW / 0.82;
+      const emByH = usableH / (rows * 1.42);
+      const emPx = Math.max(14, Math.min(emByW, emByH, 40));
+      const totalH = rows * emPx * 1.4;
       let y = topPad + Math.max(0, (usableH - totalH) * 0.5);
 
       for (let r = 0; r < rows; r++) {
@@ -638,8 +649,10 @@ async function main(): Promise<void> {
           1.0,
           false,
           counters,
+          false,
+          colW,
         );
-        y += emPx * 1.36;
+        y += emPx * 1.4;
       }
     } else {
       // X-Ray Hull mode: 1–3 giant editable glyphs rendered via bezier.frag.glsl
