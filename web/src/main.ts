@@ -24,13 +24,29 @@ const WAVE_LINES_MOBILE = [
   'Sphinx of black quartz · 012345',
 ];
 
-const STRESS_CHAR_STREAM =
-  'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789' +
-  'abcdefghijklmnopqrstuvwxyz0123456789' +
-  'VarFont GPU Knot-Lattice Morph 2026!' +
-  'Sphinx of black quartz judge my vow.' +
-  'Pack my box with five dozen liquor!!' +
-  'Hamburgefonstiv & Quick Brown Foxes!';
+const STRESS_LINES_DESKTOP = [
+  'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789',
+  'abcdefghijklmnopqrstuvwxyz0123456789',
+  'VarFont GPU Knot-Lattice Morph 2026!',
+  'Sphinx of black quartz judge my vow.',
+  'Pack my box with five dozen liquor!!',
+  'Hamburgefonstiv & Quick Brown Foxes!',
+];
+
+const STRESS_LINES_COMPACT = [
+  'ABCDEFGHIJKLMNOPQR',
+  'STUVWXYZ0123456789',
+  'abcdefghijklmnopqr',
+  'stuvwxyz0123456789',
+  'VarFont GPU 2026',
+  'Knot-Lattice Morph',
+  'Sphinx of black',
+  'quartz judge my vow.',
+  'Pack my box with',
+  'five dozen liquor!!',
+  'Hamburgefonstiv &',
+  'Quick Brown Foxes!',
+];
 
 interface AxisSliderRef {
   tag: string;
@@ -836,14 +852,14 @@ async function main(): Promise<void> {
         y += subEm * 1.55;
       }
     } else if (scene === 'stress') {
-      // Full-justified 200+ glyph live specimen block with real intra-word variable kerning.
-      const cols = cssW < 540 ? 12 : cssW < 900 ? 18 : 36;
-      const rows = Math.ceil(STRESS_CHAR_STREAM.length / cols);
+      // Full-justified 200+ glyph live specimen block with real intra-word variable kerning
+      // and clean word boundaries across desktop and narrow viewports.
+      const srcLines = cssW < 900 ? STRESS_LINES_COMPACT : STRESS_LINES_DESKTOP;
+      const rows = srcLines.length;
       const rowLines: PlacedItem[][] = [];
       let maxRowAdv = face.upem;
       for (let r = 0; r < rows; r++) {
-        const slice = STRESS_CHAR_STREAM.slice(r * cols, (r + 1) * cols).trim();
-        const items = lookupString(slice);
+        const items = lookupString(srcLines[r]!);
         rowLines.push(items);
         const adv = items.reduce((s, it) => s + it.defAdv + it.kern0, 0);
         if (adv > maxRowAdv) maxRowAdv = adv;
