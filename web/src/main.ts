@@ -271,6 +271,14 @@ async function main(): Promise<void> {
     fontNameEl.textContent = name;
     fontMetaEl.textContent = `${face.axes.length} axes · ${face.upem} upem · ${face.numGlyphs} glyphs`;
     buildSliders();
+
+    // Pre-warm the hero word synchronously (~35 ms) so frame 1 always paints
+    // the complete headline cleanly while subtitle lines finish in 2-3 frames.
+    for (const it of lookupString(heroText)) {
+      if (it.glyphId !== 0 && !it.isSpace) {
+        morph.ensure(it.glyphId, defaults);
+      }
+    }
   };
 
   const syncButtons = (): void => {
@@ -687,7 +695,7 @@ async function main(): Promise<void> {
     const usableH = Math.max(120, cssH - topPad - botPad);
     const centerX = cssW * 0.5;
     const maxLinePx = Math.max(200, cssW - (isPhone ? 24 : 56));
-    const counters = { cpuExtracts: 0, cellBuildsThisFrame: 0, maxCellBuilds: 6 };
+    const counters = { cpuExtracts: 0, cellBuildsThisFrame: 0, maxCellBuilds: 12 };
 
     if (scene === 'wave') {
       const heroItems = lookupString(heroText);
