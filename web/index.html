@@ -70,13 +70,13 @@
         -webkit-mask-image: radial-gradient(ellipse 68% 68% at 50% 50%, rgba(0, 0, 0, 0.45) 0%, transparent 100%);
       }
 
-      /* Crisp borderless floating HUD surface */
+      /* Transparent floating HUD layout (zero background strip on any color profile) */
       .hud-panel {
-        background: var(--glass);
+        background: transparent;
         border: none;
-        border-radius: 6px;
-        backdrop-filter: blur(12px);
-        -webkit-backdrop-filter: blur(12px);
+        border-radius: 0;
+        backdrop-filter: none;
+        -webkit-backdrop-filter: none;
       }
 
       /* Top telemetry & A/B bar */
@@ -120,7 +120,7 @@
       .seg button {
         appearance: none;
         border: 1px solid rgba(255, 255, 255, 0.14);
-        background: var(--bg);
+        background: transparent;
         color: var(--muted);
         font: 600 10px/1 var(--mono);
         letter-spacing: 0.08em;
@@ -136,7 +136,7 @@
         color: var(--text);
       }
       .seg button.active {
-        background: var(--bg);
+        background: transparent;
         border-color: rgba(255, 255, 255, 0.48);
         color: var(--hi);
       }
@@ -212,7 +212,7 @@
         appearance: none;
         border: 1px solid rgba(255, 255, 255, 0.14);
         border-radius: 3px;
-        background: var(--bg);
+        background: transparent;
         color: var(--muted);
         font: 600 10px/1 var(--mono);
         letter-spacing: 0.08em;
@@ -228,7 +228,7 @@
         color: var(--text);
       }
       .btn.on {
-        background: var(--bg);
+        background: transparent;
         border-color: rgba(255, 255, 255, 0.48);
         color: var(--hi);
       }
