@@ -33,6 +33,7 @@ interface AxisSliderRef {
   min: number;
   max: number;
   def: number;
+  row: HTMLElement;
   range: HTMLInputElement;
   val: HTMLElement;
 }
@@ -95,6 +96,7 @@ async function main(): Promise<void> {
   let morph!: MorphCache;
   let defaults: number[] = [];
   let manualDesign: number[] = [];
+  const pinnedAxes = new Set<number>();
   let axisIndexByTag = new Map<string, number>();
   let sliders: AxisSliderRef[] = [];
 
@@ -159,16 +161,27 @@ async function main(): Promise<void> {
       val.textContent = a.default.toFixed(Math.abs(a.max - a.min) <= 20 ? 1 : 0);
 
       range.addEventListener('input', () => {
-        playing = false;
-        syncButtons();
         const v = parseFloat(range.value);
         manualDesign[axIndex] = v;
+        pinnedAxes.add(axIndex);
+        row.classList.add('pinned');
+        label.title = 'Click to release back to animation';
         val.textContent = v.toFixed(Math.abs(a.max - a.min) <= 20 ? 1 : 0);
+      });
+
+      label.addEventListener('click', () => {
+        if (!pinnedAxes.has(axIndex)) return;
+        pinnedAxes.delete(axIndex);
+        manualDesign[axIndex] = a.default;
+        row.classList.remove('pinned');
+        label.title = '';
+        range.value = String(a.default);
+        val.textContent = a.default.toFixed(Math.abs(a.max - a.min) <= 20 ? 1 : 0);
       });
 
       row.append(label, range, val);
       container.append(row);
-      sliders.push({ tag: a.tag, index: axIndex, min: a.min, max: a.max, def: a.default, range, val });
+      sliders.push({ tag: a.tag, index: axIndex, min: a.min, max: a.max, def: a.default, row, range, val });
     };
 
     const used = new Set<number>();
@@ -204,6 +217,7 @@ async function main(): Promise<void> {
     glyphMap.clear();
     defaults = face.designDefaults();
     manualDesign = [...defaults];
+    pinnedAxes.clear();
     axisIndexByTag = new Map();
     for (let i = 0; i < face.axes.length; i++) {
       axisIndexByTag.set(face.axes[i]!.tag, i);
@@ -233,16 +247,14 @@ async function main(): Promise<void> {
   };
 
   // Evaluate wave axis coordinates for a given time `t` and spatial `phase`.
+  // Any axis adjusted manually stays pinned to its slider value while all
+  // other axes continue animating live.
   const evalAxes = (t: number, phase: number, out: number[], gentleWdth = false): void => {
-    if (!playing) {
-      for (let i = 0; i < manualDesign.length; i++) out[i] = manualDesign[i]!;
-      return;
-    }
     for (let i = 0; i < defaults.length; i++) out[i] = defaults[i]!;
 
     const waveAxis = (tag: string, speed: number, phaseScale: number, amp = 0.88, bias = 0) => {
       const idx = axisIndexByTag.get(tag);
-      if (idx === undefined) return;
+      if (idx === undefined || pinnedAxes.has(idx)) return;
       const a = face.axes[idx]!;
       const mid = (a.min + a.max) * 0.5 + bias * (a.max - a.min);
       const half = (a.max - a.min) * 0.5 * amp;
@@ -266,11 +278,17 @@ async function main(): Promise<void> {
     ) {
       const count = Math.min(3, face.axes.length);
       for (let i = 0; i < count; i++) {
+        if (pinnedAxes.has(i)) continue;
         const a = face.axes[i]!;
         const mid = (a.min + a.max) * 0.5;
         const half = (a.max - a.min) * 0.45;
         out[i] = mid + half * Math.sin(t * (0.85 + i * 0.25) - phase * 0.35);
       }
+    }
+
+    // Apply all manually pinned slider overrides live on top of the wave.
+    for (const idx of pinnedAxes) {
+      out[idx] = manualDesign[idx]!;
     }
   };
 
@@ -347,9 +365,11 @@ async function main(): Promise<void> {
   });
   btnReset.addEventListener('click', () => {
     manualDesign = [...defaults];
+    pinnedAxes.clear();
     playing = true;
     renderer.revertEdits();
     for (const s of sliders) {
+      s.row.classList.remove('pinned');
       s.range.value = String(s.def);
       s.val.textContent = s.def.toFixed(Math.abs(s.max - s.min) <= 20 ? 1 : 0);
     }
@@ -706,11 +726,11 @@ async function main(): Promise<void> {
       mGlyphs.textContent = String(renderer.frameDraws);
       drawSparkline();
 
-      // Sync sliders gently when animating so the user sees live axis coordinates.
+      // Sync unpinned sliders gently when animating so the user sees live axis coordinates.
       if (playing && !drawer.classList.contains('closed')) {
         evalAxes(animClock, 0, scratchDesign);
         for (const s of sliders) {
-          if (document.activeElement === s.range) continue;
+          if (pinnedAxes.has(s.index) || document.activeElement === s.range) continue;
           const v = scratchDesign[s.index] ?? s.def;
           s.range.value = String(v);
           s.val.textContent = v.toFixed(Math.abs(s.max - s.min) <= 20 ? 1 : 0);

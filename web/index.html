@@ -291,6 +291,14 @@
       .axis-row label {
         color: var(--muted);
         font-weight: 600;
+        user-select: none;
+      }
+      .axis-row.pinned label {
+        color: var(--gpu);
+        cursor: pointer;
+      }
+      .axis-row.pinned label:hover {
+        text-decoration: line-through;
       }
       .axis-row input[type='range'] {
         width: 100%;
