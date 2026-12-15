@@ -24,29 +24,14 @@ const WAVE_LINES_MOBILE = [
   'Sphinx of black quartz · 012345',
 ];
 
-const STRESS_LINES_DESKTOP = [
-  'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789',
-  'abcdefghijklmnopqrstuvwxyz0123456789',
-  'VarFont GPU Knot-Lattice Morph 2026!',
-  'Sphinx of black quartz judge my vow.',
-  'Pack my box with five dozen liquor!!',
-  'Hamburgefonstiv & Quick Brown Foxes!',
-];
-
-const STRESS_LINES_COMPACT = [
-  'ABCDEFGHIJKLMNOPQR',
-  'STUVWXYZ0123456789',
-  'abcdefghijklmnopqr',
-  'stuvwxyz0123456789',
-  'VarFont GPU 2026',
-  'Knot-Lattice Morph',
-  'Sphinx of black',
-  'quartz judge my vow.',
-  'Pack my box with',
-  'five dozen liquor!!',
-  'Hamburgefonstiv &',
-  'Quick Brown Foxes!',
-];
+const STRESS_CORPUS = (
+  'VarFont morphs variable typography directly on the GPU — axis drags become shader uniforms with zero curve rebuilds and zero per-frame uploads. ' +
+  'Sphinx of black quartz, judge my vow. Pack my box with five dozen liquor jugs. ' +
+  'Hamburgefonstiv & The quick brown fox jumps over a lazy dog. ' +
+  'Exact-area analytic coverage evaluates quadratic Bezier outlines at arbitrary resolution with live variable kerning and full justification. ' +
+  'ABCDEFGHIJKLM NOPQRSTUVWXYZ 0123456789 abcdefghijklm nopqrstuvwxyz — ' +
+  'Knot-lattice delta textures encode every master and interior avar knot once; weight, width, optical size, grade, and slant animate freely across the screen. '
+).trim().split(/\s+/);
 
 interface AxisSliderRef {
   tag: string;
@@ -151,6 +136,11 @@ async function main(): Promise<void> {
   // Shaped line cache (string -> PlacedItem[] with variable GPOS kerning terms),
   // built once per unique string and cleared only when the font changes.
   const lineCache = new Map<string, PlacedItem[]>();
+  let stressCacheKey = '';
+  let stressCachedLines: PlacedItem[][] = [];
+  let stressCachedEm = 28;
+  let stressCachedTargetW = 800;
+  let stressCachedRowStep = 38;
   // Last X-Ray frame draws for interactive control-point picking/dragging.
   let xrayDraws: { glyphId: number; draw: GlyphDraw }[] = [];
   let activeDrag: { hit: HandleHit; scale: number; lastX: number; lastY: number } | null = null;
@@ -245,7 +235,7 @@ async function main(): Promise<void> {
     }
 
     // Cap cache size if user types many transient specimen strings.
-    if (lineCache.size > 64) lineCache.clear();
+    if (lineCache.size > 128) lineCache.clear();
     lineCache.set(str, out);
     return out;
   };
@@ -326,6 +316,7 @@ async function main(): Promise<void> {
     morph = new MorphCache(face);
     renderer.clearGlyphs();
     lineCache.clear();
+    stressCacheKey = '';
     defaults = face.designDefaults();
     manualDesign = [...defaults];
     pinnedAxes.clear();
@@ -723,15 +714,20 @@ async function main(): Promise<void> {
           used += next - advances[i]!;
           advances[i] = next;
         }
+        totalAdv += used;
         slack -= used;
       }
       if (Math.abs(slack) > 0.5) {
-        const perGap = slack / (items.length - 1);
+        const rawGap = slack / (items.length - 1);
+        const maxTrack = face.upem * 0.22;
+        const perGap = Math.max(-face.upem * 0.08, Math.min(maxTrack, rawGap));
+        let used = 0;
         for (let i = 0; i < items.length - 1; i++) {
           advances[i] = advances[i]! + perGap;
+          used += perGap;
         }
+        totalAdv += used;
       }
-      totalAdv = targetAdv;
     }
 
     const lineW = totalAdv * scale;
@@ -798,7 +794,7 @@ async function main(): Promise<void> {
     const usableH = Math.max(120, cssH - topPad - botPad);
     const centerX = cssW * 0.5;
     const maxLinePx = Math.max(200, cssW - (isPhone ? 24 : 56));
-    const counters = { cpuExtracts: 0, cellBuildsThisFrame: 0, maxCellBuilds: 12 };
+    const counters = { cpuExtracts: 0, cellBuildsThisFrame: 0, maxCellBuilds: 16 };
 
     if (scene === 'wave') {
       const heroItems = lookupString(heroText);
@@ -852,44 +848,72 @@ async function main(): Promise<void> {
         y += subEm * 1.55;
       }
     } else if (scene === 'stress') {
-      // Full-justified 200+ glyph live specimen block with real intra-word variable kerning
-      // and clean word boundaries across desktop and narrow viewports.
-      const srcLines = cssW < 900 ? STRESS_LINES_COMPACT : STRESS_LINES_DESKTOP;
-      const rows = srcLines.length;
-      const rowLines: PlacedItem[][] = [];
-      let maxRowAdv = face.upem;
-      for (let r = 0; r < rows; r++) {
-        const items = lookupString(srcLines[r]!);
-        rowLines.push(items);
-        const adv = items.reduce((s, it) => s + it.defAdv + it.kern0, 0);
-        if (adv > maxRowAdv) maxRowAdv = adv;
+      // Viewport-filling full-justified variable-font wall with real intra-word kerning.
+      const targetW = Math.max(240, cssW - (isPhone ? 24 : 72));
+      const emPx = Math.max(19, Math.min(38, Math.round(Math.sqrt(targetW * usableH) * 0.038)));
+      const rowStep = Math.round(emPx * 1.38);
+      const rowCount = Math.max(6, Math.min(20, Math.floor((usableH - 8) / rowStep)));
+      const cacheKey = `${Math.round(targetW / 12)}x${rowCount}@${emPx}`;
+
+      if (cacheKey !== stressCacheKey) {
+        // Measure word widths once at default axes (1 HarfBuzz call per word, no cache churn).
+        const scale = emPx / face.upem;
+        const spaceW = (face.layout(' ', defaults)[0]?.xAdvance ?? face.upem * 0.28) * scale;
+        const wordWidths = STRESS_CORPUS.map((w) => {
+          const laid = face.layout(w, defaults);
+          let adv = 0;
+          for (const g of laid) adv += g.xAdvance;
+          return adv * scale;
+        });
+        const fillBudget = targetW * 0.91;
+        const built: PlacedItem[][] = [];
+        let wi = 0;
+        for (let r = 0; r < rowCount; r++) {
+          let line = '';
+          let wPx = 0;
+          while (true) {
+            const idx = wi % STRESS_CORPUS.length;
+            const word = STRESS_CORPUS[idx]!;
+            const ww = wordWidths[idx]!;
+            const nextW = line ? wPx + spaceW + ww : ww;
+            if (line && nextW > fillBudget) break;
+            line = line ? `${line} ${word}` : word;
+            wPx = nextW;
+            wi++;
+            if (wPx >= fillBudget * 0.86) break;
+          }
+          built.push(lookupString(line));
+        }
+        stressCacheKey = cacheKey;
+        stressCachedLines = built;
+        stressCachedEm = emPx;
+        stressCachedTargetW = targetW;
+        stressCachedRowStep = rowStep;
       }
-      const emByW = (maxLinePx / (maxRowAdv * 1.08)) * face.upem;
-      const emByH = usableH / (rows * 1.42);
-      const emPx = Math.max(12, Math.min(emByW, emByH, 42));
-      const justifyW = Math.min(maxLinePx, (maxRowAdv / face.upem) * emPx * 1.04);
-      const rowStep = Math.min(usableH / rows, emPx * 1.42);
-      const totalH = rows * rowStep;
+
+      const rows = stressCachedLines.length;
+      const totalH = rows * stressCachedRowStep;
       let y = topPad + Math.max(0, (usableH - totalH) * 0.5);
 
       for (let r = 0; r < rows; r++) {
-        const depth = 0.52 + 0.36 * Math.sin((r / Math.max(1, rows - 1)) * Math.PI);
+        const tRow = rows > 1 ? r / (rows - 1) : 0.5;
+        const depth = 0.56 + 0.34 * Math.sin(tRow * Math.PI);
         drawLine(
-          rowLines[r]!,
+          stressCachedLines[r]!,
           centerX,
           y,
-          emPx,
+          stressCachedEm,
           animClock,
-          r * 0.85,
-          0.22,
+          r * 0.65,
+          0.19,
           [depth, depth + 0.005, depth + 0.01],
           1.0,
           false,
           counters,
           true,
-          justifyW,
+          stressCachedTargetW,
         );
-        y += rowStep;
+        y += stressCachedRowStep;
       }
     } else {
       // X-Ray Hull mode: 1–3 giant editable glyphs rendered via bezier.frag.glsl
