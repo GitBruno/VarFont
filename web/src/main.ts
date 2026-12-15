@@ -87,6 +87,7 @@ async function main(): Promise<void> {
   const xrayNote = document.getElementById('xray-note') as HTMLElement;
   const dropOverlay = document.getElementById('drop-overlay') as HTMLElement;
 
+  const mFps = document.getElementById('m-fps') as HTMLElement;
   const mMs = document.getElementById('m-ms') as HTMLElement;
   const mGpu = document.getElementById('m-gpu') as HTMLElement;
   const mCpu = document.getElementById('m-cpu') as HTMLElement;
@@ -748,7 +749,8 @@ async function main(): Promise<void> {
     if (now - lastHudUpdate > 80) {
       lastHudUpdate = now;
       const fps = Math.min(240, Math.round(1000 / Math.max(1, smoothFrameMs)));
-      mMs.textContent = `${smoothWorkMs.toFixed(1)} ms (${fps} fps)`;
+      mFps.textContent = String(fps);
+      mMs.textContent = `${smoothWorkMs.toFixed(1)} ms`;
       if (renderer.gpuMs !== null) {
         mGpu.textContent = `${renderer.gpuMs.toFixed(2)} ms`;
         mGpu.title = `Hardware WebGL2 GPU time (EXT_disjoint_timer_query_webgl2) · ${renderer.frameReconPasses} recon passes`;
