@@ -88,6 +88,7 @@ async function main(): Promise<void> {
   const dropOverlay = document.getElementById('drop-overlay') as HTMLElement;
 
   const mMs = document.getElementById('m-ms') as HTMLElement;
+  const mGpu = document.getElementById('m-gpu') as HTMLElement;
   const mCpu = document.getElementById('m-cpu') as HTMLElement;
   const mUp = document.getElementById('m-up') as HTMLElement;
   const mGlyphs = document.getElementById('m-glyphs') as HTMLElement;
@@ -735,6 +736,7 @@ async function main(): Promise<void> {
       );
     }
 
+    renderer.endFrame();
     const workMs = performance.now() - workStart;
     smoothWorkMs = smoothWorkMs === 0 ? workMs : smoothWorkMs * 0.85 + workMs * 0.15;
     smoothFrameMs = smoothFrameMs * 0.9 + dtMs * 0.1;
@@ -747,6 +749,14 @@ async function main(): Promise<void> {
       lastHudUpdate = now;
       const fps = Math.min(240, Math.round(1000 / Math.max(1, smoothFrameMs)));
       mMs.textContent = `${smoothWorkMs.toFixed(1)} ms (${fps} fps)`;
+      if (renderer.gpuMs !== null) {
+        mGpu.textContent = `${renderer.gpuMs.toFixed(2)} ms`;
+        mGpu.title = `Hardware WebGL2 GPU time (EXT_disjoint_timer_query_webgl2) · ${renderer.frameReconPasses} recon passes`;
+      } else {
+        mGpu.textContent = `${renderer.frameReconPasses} pass`;
+        mGpu.title = 'GPU recon shader passes/frame (browser disabled EXT_disjoint_timer_query_webgl2)';
+      }
+      mGpu.className = `v ${backend === 'gpu' ? 'good' : ''}`;
       mCpu.textContent = String(counters.cpuExtracts);
       mCpu.className = `v ${counters.cpuExtracts === 0 ? 'good' : 'warn'}`;
       mUp.textContent = String(renderer.frameUploads);

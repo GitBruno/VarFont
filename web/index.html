@@ -92,39 +92,20 @@
         gap: 10px;
         padding: 7px 12px;
       }
-      .brand {
+      .links {
         display: flex;
         align-items: center;
         gap: 10px;
-        flex-shrink: 0;
-      }
-      .brand-dot {
-        width: 6px;
-        height: 6px;
-        background: var(--cyan);
-        box-shadow: 0 0 8px var(--cyan);
-      }
-      .brand h1 {
-        margin: 0;
-        font-size: 12px;
-        font-weight: 700;
-        letter-spacing: 0.18em;
-        text-transform: uppercase;
-        color: var(--text);
-        text-shadow: 0 0 12px rgba(94, 231, 255, 0.45);
-      }
-      .brand .links {
-        display: flex;
-        gap: 9px;
         font-size: 10.5px;
         letter-spacing: 0.1em;
         text-transform: uppercase;
+        flex-shrink: 0;
       }
-      .brand a {
+      .links a {
         color: var(--muted);
         text-decoration: none;
       }
-      .brand a:hover {
+      .links a:hover {
         color: var(--cyan);
       }
 
@@ -408,13 +389,6 @@
           gap: 6px;
           flex-wrap: wrap;
         }
-        .brand {
-          gap: 7px;
-        }
-        .brand h1 {
-          font-size: 11.5px;
-          letter-spacing: 0.14em;
-        }
         .seg button {
           padding: 6px 8px;
           font-size: 10px;
@@ -465,14 +439,10 @@
       <div class="hud-grid"></div>
 
       <header class="topbar hud-panel">
-        <div class="brand">
-          <span class="brand-dot"></span>
-          <h1>VarFont</h1>
-          <nav class="links">
-            <a href="https://doi.org/10.5281/zenodo.21836771" target="_blank" rel="noopener">Paper</a>
-            <a href="https://github.com/GitBruno/VarFont" target="_blank" rel="noopener">GitHub</a>
-          </nav>
-        </div>
+        <nav class="links">
+          <a href="https://doi.org/10.5281/zenodo.21836771" target="_blank" rel="noopener">Paper</a>
+          <a href="https://github.com/GitBruno/VarFont" target="_blank" rel="noopener">GitHub</a>
+        </nav>
 
         <div class="seg" role="group" aria-label="Morph backend">
           <button id="mode-gpu" class="active gpu" title="Static knot-lattice delta texture + GPU uniform weights (0 CPU extractions/frame)">
@@ -485,8 +455,12 @@
 
         <div class="metrics">
           <div class="stat">
-            <span class="k">Frame</span>
+            <span class="k">CPU</span>
             <span class="v" id="m-ms">—</span>
+          </div>
+          <div class="stat">
+            <span class="k">GPU</span>
+            <span class="v good" id="m-gpu">—</span>
           </div>
           <div class="stat">
             <span class="k">CPU/f</span>

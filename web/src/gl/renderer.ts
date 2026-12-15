@@ -197,8 +197,15 @@ export class MorphRenderer {
   /** Per-frame honest telemetry counters (reset in beginFrame). */
   frameUploads = 0;
   frameDraws = 0;
+  frameReconPasses = 0;
+  frameCovPasses = 0;
   frameTermSum = 0;
   frameUniqueGlyphs = 0;
+  /** Real GPU frame time (ms) via EXT_disjoint_timer_query_webgl2, or null if unavailable. */
+  gpuMs: number | null = null;
+  private timerExt: { TIME_ELAPSED_EXT: number; GPU_DISJOINT_EXT: number } | null = null;
+  private activeQuery: WebGLQuery | null = null;
+  private pendingQueries: WebGLQuery[] = [];
   /** Canvas clear color (deep optical-void blue-black). */
   bgColor: [number, number, number] = [0.014, 0.031, 0.055];
   private cpuCovTex: WebGLTexture | null = null;
@@ -290,6 +297,10 @@ export class MorphRenderer {
         'EXT_color_buffer_float is required (RGBA32F render targets for GPU morph reconstruction).';
       return;
     }
+    this.timerExt = gl.getExtension('EXT_disjoint_timer_query_webgl2') as {
+      TIME_ELAPSED_EXT: number;
+      GPU_DISJOINT_EXT: number;
+    } | null;
 
     try {
       this.reconProg = link(gl, FULLSCREEN_VERT, RECON_FRAG);
@@ -722,8 +733,33 @@ export class MorphRenderer {
     this.lcdDraws = 0;
     this.frameUploads = 0;
     this.frameDraws = 0;
+    this.frameReconPasses = 0;
+    this.frameCovPasses = 0;
     this.frameTermSum = 0;
     this.frameUniqueGlyphs = this.gpu.size;
+
+    // Harvest completed async GPU timer queries without stalling the pipeline.
+    if (this.timerExt) {
+      const disjoint = gl.getParameter(this.timerExt.GPU_DISJOINT_EXT) as boolean;
+      while (this.pendingQueries.length > 0) {
+        const q = this.pendingQueries[0]!;
+        if (!gl.getQueryParameter(q, gl.QUERY_RESULT_AVAILABLE)) break;
+        this.pendingQueries.shift();
+        if (!disjoint) {
+          const ms = (gl.getQueryParameter(q, gl.QUERY_RESULT) as number) * 1e-6;
+          this.gpuMs = this.gpuMs === null ? ms : this.gpuMs * 0.85 + ms * 0.15;
+        }
+        gl.deleteQuery(q);
+      }
+      if (!this.activeQuery && this.pendingQueries.length < 6) {
+        const q = gl.createQuery();
+        if (q) {
+          gl.beginQuery(this.timerExt.TIME_ELAPSED_EXT, q);
+          this.activeQuery = q;
+        }
+      }
+    }
+
     const w = Math.max(1, Math.floor(cssW * dpr));
     const h = Math.max(1, Math.floor(cssH * dpr));
     const canvas = gl.canvas as HTMLCanvasElement;
@@ -737,6 +773,14 @@ export class MorphRenderer {
     gl.disable(gl.DEPTH_TEST);
     gl.clearColor(this.bgColor[0], this.bgColor[1], this.bgColor[2], 1);
     gl.clear(gl.COLOR_BUFFER_BIT);
+  }
+
+  endFrame(): void {
+    if (this.activeQuery && this.timerExt) {
+      this.gl.endQuery(this.timerExt.TIME_ELAPSED_EXT);
+      this.pendingQueries.push(this.activeQuery);
+      this.activeQuery = null;
+    }
   }
 
   /** Solid CSS-pixel rectangle on the canvas (TUI window chrome). */
@@ -921,6 +965,7 @@ export class MorphRenderer {
         gl.uniform2f(this.uRecon.origin, originX, originY);
         gl.bindVertexArray(this.quadVao);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
+        this.frameReconPasses++;
       } else {
         // Native kReconMaxTerms fallback: reconstruct control points on the
         // CPU and upload; coverage still renders on the GPU.
@@ -976,6 +1021,7 @@ export class MorphRenderer {
         gl.uniform1i(this.uCurve.cull, 1);
         gl.uniform1i(this.uCurve.lcd, useLcd ? 1 : 0);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
+        this.frameCovPasses++;
       } else {
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
