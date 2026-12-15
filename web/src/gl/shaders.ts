@@ -26,6 +26,13 @@ precision highp int;
 export const FULLSCREEN_VERT = GLSL_HDR + FULLSCREEN_BODY;
 export const RECON_FRAG = GLSL_HDR + RECON_BODY;
 export const CURVE_FRAG = GLSL_HDR + CURVE_BODY;
+/** Batched variant of CURVE_FRAG reading reconstructed curves from row `uRow` of a 2D batch texture. */
+export const CURVE_BATCH_FRAG =
+  GLSL_HDR +
+  'uniform int uRow;\n' +
+  CURVE_BODY
+    .replaceAll('texelFetch(uCurves, ivec2(2*i,     0), 0)', 'texelFetch(uCurves, ivec2(2*i,     uRow), 0)')
+    .replaceAll('texelFetch(uCurves, ivec2(2*i + 1, 0), 0)', 'texelFetch(uCurves, ivec2(2*i + 1, uRow), 0)');
 /** Web-only: SDF stroke of the reconstructed quadratics + control hull. */
 export const BEZIER_FRAG = GLSL_HDR + BEZIER_BODY;
 

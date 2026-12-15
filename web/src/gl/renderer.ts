@@ -4,6 +4,7 @@ import {
   BEZIER_FRAG,
   BLIT_FRAG,
   BLIT_VERT,
+  CURVE_BATCH_FRAG,
   CURVE_FRAG,
   FULLSCREEN_VERT,
   RECON_FRAG,
@@ -166,6 +167,36 @@ export interface DirectGlyphDraw {
   alpha?: number;
 }
 
+interface BatchItem {
+  kind: 'gpu' | 'cpu';
+  g: GpuGlyph | null;
+  curves: GlyphCurves | null;
+  count: number;
+  termN: number;
+  weights: Float32Array;
+  sx: number;
+  sy: number;
+  originX: number;
+  originY: number;
+  dx0: number;
+  dy0: number;
+  dx1: number;
+  dy1: number;
+  cellW: number;
+  cellH: number;
+  useLcd: boolean;
+  r: number;
+  gr: number;
+  b: number;
+  alpha: number;
+  ax: number;
+  ay: number;
+}
+
+const ATLAS_W = 2048;
+const ATLAS_H = 2048;
+const BATCH_RECON_ROWS = 1024;
+
 export class MorphRenderer {
   readonly gl: WebGL2RenderingContext;
   readonly ok: boolean;
@@ -173,15 +204,29 @@ export class MorphRenderer {
 
   private reconProg!: WebGLProgram;
   private curveProg!: WebGLProgram;
+  private curveBatchProg!: WebGLProgram;
   private bezierProg!: WebGLProgram;
   private blitProg!: WebGLProgram;
   private quadVao!: WebGLVertexArrayObject;
   private blitVao!: WebGLVertexArrayObject;
   private blitVbo!: WebGLBuffer;
+  private batchBlitVao!: WebGLVertexArrayObject;
+  private batchBlitVbo!: WebGLBuffer;
+  private batchVerts = new Float32Array(256 * 24);
   private whiteTex!: WebGLTexture;
   private reconTex: WebGLTexture | null = null;
   private reconFbo: WebGLFramebuffer | null = null;
   private reconWidth = 0;
+  private batchReconTex: WebGLTexture | null = null;
+  private batchReconFbo: WebGLFramebuffer | null = null;
+  private batchReconWidth = 0;
+  private atlasTex: WebGLTexture | null = null;
+  private atlasFbo: WebGLFramebuffer | null = null;
+  private batchQueue: BatchItem[] = [];
+  private batchCount = 0;
+  private atlasX = 2;
+  private atlasY = 2;
+  private atlasRowH = 0;
   private gpu = new Map<number, GpuGlyph>();
   private gamma = 1 / 1.4;
   private dpr = 1;
@@ -258,6 +303,15 @@ export class MorphRenderer {
     cull: WebGLUniformLocation;
     lcd: WebGLUniformLocation;
   };
+  private uCurveBatch!: {
+    curves: WebGLUniformLocation;
+    count: WebGLUniformLocation;
+    row: WebGLUniformLocation;
+    origin: WebGLUniformLocation;
+    gamma: WebGLUniformLocation;
+    cull: WebGLUniformLocation;
+    lcd: WebGLUniformLocation;
+  };
   private uBlit!: {
     tex: WebGLUniformLocation;
     color: WebGLUniformLocation;
@@ -305,6 +359,7 @@ export class MorphRenderer {
     try {
       this.reconProg = link(gl, FULLSCREEN_VERT, RECON_FRAG);
       this.curveProg = link(gl, FULLSCREEN_VERT, CURVE_FRAG);
+      this.curveBatchProg = link(gl, FULLSCREEN_VERT, CURVE_BATCH_FRAG);
       this.bezierProg = link(gl, FULLSCREEN_VERT, BEZIER_FRAG);
       this.blitProg = link(gl, BLIT_VERT, BLIT_FRAG);
     } catch (e) {
@@ -327,6 +382,15 @@ export class MorphRenderer {
       gamma: gl.getUniformLocation(this.curveProg, 'uGamma')!,
       cull: gl.getUniformLocation(this.curveProg, 'uCull')!,
       lcd: gl.getUniformLocation(this.curveProg, 'uLcd')!,
+    };
+    this.uCurveBatch = {
+      curves: gl.getUniformLocation(this.curveBatchProg, 'uCurves')!,
+      count: gl.getUniformLocation(this.curveBatchProg, 'uCount')!,
+      row: gl.getUniformLocation(this.curveBatchProg, 'uRow')!,
+      origin: gl.getUniformLocation(this.curveBatchProg, 'uOrigin')!,
+      gamma: gl.getUniformLocation(this.curveBatchProg, 'uGamma')!,
+      cull: gl.getUniformLocation(this.curveBatchProg, 'uCull')!,
+      lcd: gl.getUniformLocation(this.curveBatchProg, 'uLcd')!,
     };
     this.uBlit = {
       tex: gl.getUniformLocation(this.blitProg, 'uTex')!,
@@ -364,6 +428,16 @@ export class MorphRenderer {
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 16, 0);
     gl.enableVertexAttribArray(1);
     gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 16, 8);
+
+    this.batchBlitVao = gl.createVertexArray()!;
+    this.batchBlitVbo = gl.createBuffer()!;
+    gl.bindVertexArray(this.batchBlitVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.batchBlitVbo);
+    gl.bufferData(gl.ARRAY_BUFFER, this.batchVerts.byteLength, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 16, 0);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 16, 8);
     gl.bindVertexArray(null);
 
     this.whiteTex = gl.createTexture()!;
@@ -376,6 +450,326 @@ export class MorphRenderer {
 
     this.ok = true;
     this.error = null;
+  }
+
+  private ensureBatchRecon(width: number): void {
+    const gl = this.gl;
+    if (this.batchReconTex && this.batchReconWidth >= width) return;
+    if (this.batchReconTex) gl.deleteTexture(this.batchReconTex);
+    if (this.batchReconFbo) gl.deleteFramebuffer(this.batchReconFbo);
+    const pow2 = (v: number) => 1 << Math.ceil(Math.log2(Math.max(4, v)));
+    this.batchReconWidth = Math.max(this.batchReconWidth, pow2(width));
+    this.batchReconTex = gl.createTexture()!;
+    gl.bindTexture(gl.TEXTURE_2D, this.batchReconTex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texImage2D(
+      gl.TEXTURE_2D,
+      0,
+      gl.RGBA32F,
+      this.batchReconWidth,
+      BATCH_RECON_ROWS,
+      0,
+      gl.RGBA,
+      gl.FLOAT,
+      null,
+    );
+    this.batchReconFbo = gl.createFramebuffer()!;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.batchReconFbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.batchReconTex, 0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+
+  private ensureAtlas(): void {
+    if (this.atlasTex) return;
+    const gl = this.gl;
+    this.atlasTex = gl.createTexture()!;
+    gl.bindTexture(gl.TEXTURE_2D, this.atlasTex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, ATLAS_W, ATLAS_H, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    this.atlasFbo = gl.createFramebuffer()!;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.atlasFbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.atlasTex, 0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+
+  private allocBatchItem(cellW: number, cellH: number): BatchItem {
+    // Shelf-pack into the shared 2048×2048 coverage atlas (2px gutter for 5-tap LCD).
+    if (this.batchCount >= BATCH_RECON_ROWS) {
+      this.flushBatch();
+    }
+    if (this.atlasX + cellW + 2 > ATLAS_W) {
+      this.atlasX = 2;
+      this.atlasY += this.atlasRowH + 2;
+      this.atlasRowH = 0;
+    }
+    if (this.atlasY + cellH + 2 > ATLAS_H) {
+      this.flushBatch();
+    }
+    const ax = this.atlasX;
+    const ay = this.atlasY;
+    this.atlasX += cellW + 2;
+    if (cellH > this.atlasRowH) this.atlasRowH = cellH;
+
+    let item = this.batchQueue[this.batchCount];
+    if (!item) {
+      item = {
+        kind: 'gpu',
+        g: null,
+        curves: null,
+        count: 0,
+        termN: 0,
+        weights: new Float32Array(GPU_MAX_TERMS),
+        sx: 0,
+        sy: 0,
+        originX: 0,
+        originY: 0,
+        dx0: 0,
+        dy0: 0,
+        dx1: 0,
+        dy1: 0,
+        cellW: 0,
+        cellH: 0,
+        useLcd: false,
+        r: 1,
+        gr: 1,
+        b: 1,
+        alpha: 1,
+        ax: 0,
+        ay: 0,
+      };
+      this.batchQueue.push(item);
+    }
+    item.ax = ax;
+    item.ay = ay;
+    item.cellW = cellW;
+    item.cellH = cellH;
+    this.batchCount++;
+    return item;
+  }
+
+  /**
+   * 3-Pass Batched Pipeline: executes ALL queued glyphs for the frame in
+   * 3 FBO binds total (1 recon FBO + 1 shared coverage atlas + 1 screen blit)
+   * instead of 3 FBO switches per glyph (~400x fewer render-pass flushes).
+   */
+  flushBatch(): void {
+    const n = this.batchCount;
+    if (n === 0) return;
+    const gl = this.gl;
+
+    let maxCols = 4;
+    let hasGpuRecon = false;
+    let hasCpuUpload = false;
+    for (let i = 0; i < n; i++) {
+      const it = this.batchQueue[i]!;
+      const cols = 2 * it.count;
+      if (cols > maxCols) maxCols = cols;
+      if (it.kind === 'gpu' && it.termN <= GPU_MAX_TERMS) hasGpuRecon = true;
+      else hasCpuUpload = true;
+    }
+
+    this.ensureBatchRecon(maxCols);
+    this.ensureAtlas();
+
+    // Pass 1a: Batched GPU curve reconstruction into rows 0..n-1 of batchReconTex (1 FBO bind!).
+    if (hasGpuRecon) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.batchReconFbo);
+      gl.disable(gl.BLEND);
+      gl.enable(gl.SCISSOR_TEST);
+      gl.useProgram(this.reconProg);
+      gl.bindVertexArray(this.quadVao);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.uniform1i(this.uRecon.data, 0);
+      let boundTex: WebGLTexture | null = null;
+      for (let row = 0; row < n; row++) {
+        const it = this.batchQueue[row]!;
+        if (it.kind !== 'gpu' || it.termN > GPU_MAX_TERMS) continue;
+        const g = it.g!;
+        const cols = 2 * it.count;
+        gl.viewport(0, row, cols, 1);
+        gl.scissor(0, row, cols, 1);
+        if (boundTex !== g.dataTex) {
+          gl.bindTexture(gl.TEXTURE_2D, g.dataTex);
+          boundTex = g.dataTex;
+        }
+        gl.uniform1i(this.uRecon.terms, it.termN);
+        if (it.termN > 0) gl.uniform1fv(this.uRecon.weight, it.weights.subarray(0, GPU_MAX_TERMS));
+        gl.uniform2f(this.uRecon.scale, it.sx, it.sy);
+        gl.uniform2f(this.uRecon.origin, it.originX, it.originY);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        this.frameReconPasses++;
+      }
+      gl.disable(gl.SCISSOR_TEST);
+    }
+
+    // Pass 1b: CPU uploads (for honest CPU Re-inst baseline or >64-term fallback).
+    if (hasCpuUpload) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, this.batchReconTex);
+      for (let row = 0; row < n; row++) {
+        const it = this.batchQueue[row]!;
+        if (it.kind === 'gpu' && it.termN <= GPU_MAX_TERMS) continue;
+        const cols = 2 * it.count;
+        const stride = cols * 4;
+        if (this.reconScratch.length < stride) this.reconScratch = new Float32Array(stride);
+        const out = this.reconScratch;
+        if (it.kind === 'cpu') {
+          const segs = it.curves!.segs;
+          for (let i = 0; i < it.count; i++) {
+            const q = toQuad(segs[i]!).p;
+            const o = 2 * i * 4;
+            out[o] = it.originX + it.sx * q[0];
+            out[o + 1] = it.originY + it.sy * q[1];
+            out[o + 2] = it.originX + it.sx * q[2];
+            out[o + 3] = it.originY + it.sy * q[3];
+            out[o + 4] = it.originX + it.sx * q[4];
+            out[o + 5] = it.originY + it.sy * q[5];
+            out[o + 6] = 0;
+            out[o + 7] = 0;
+          }
+        } else {
+          const g = it.g!;
+          const rows = g.rowsData;
+          out.set(rows.subarray(0, stride));
+          for (let t = 0; t < it.termN; t++) {
+            const w = it.weights[t]!;
+            if (w === 0) continue;
+            const off = (1 + t) * stride;
+            for (let i = 0; i < stride; i++) out[i] += w * rows[off + i]!;
+          }
+          for (let i = 0; i < stride; i += 2) {
+            out[i] = it.originX + it.sx * out[i]!;
+            out[i + 1] = it.originY + it.sy * out[i + 1]!;
+          }
+        }
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, row, cols, 1, gl.RGBA, gl.FLOAT, out.subarray(0, stride));
+        this.frameUploads++;
+      }
+    }
+
+    // Pass 2: Shared coverage atlas (1 FBO bind, 1 clear, 1 program bind, 1 texture bind!).
+    const usedH = Math.min(ATLAS_H, this.atlasY + this.atlasRowH + 2);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.atlasFbo);
+    gl.disable(gl.BLEND);
+    gl.enable(gl.SCISSOR_TEST);
+    gl.scissor(0, 0, ATLAS_W, usedH);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.useProgram(this.curveBatchProg);
+    gl.bindVertexArray(this.quadVao);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.batchReconTex);
+    gl.uniform1i(this.uCurveBatch.curves, 0);
+    gl.uniform1f(this.uCurveBatch.gamma, this.gamma);
+    gl.uniform1i(this.uCurveBatch.cull, 1);
+    let lastLcd = -1;
+    for (let row = 0; row < n; row++) {
+      const it = this.batchQueue[row]!;
+      gl.viewport(it.ax, it.ay, it.cellW, it.cellH);
+      gl.scissor(it.ax, it.ay, it.cellW, it.cellH);
+      gl.uniform1i(this.uCurveBatch.count, it.count);
+      gl.uniform1i(this.uCurveBatch.row, row);
+      gl.uniform2f(this.uCurveBatch.origin, it.ax, it.ay);
+      const lcdInt = it.useLcd ? 1 : 0;
+      if (lcdInt !== lastLcd) {
+        gl.uniform1i(this.uCurveBatch.lcd, lcdInt);
+        lastLcd = lcdInt;
+      }
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      this.frameCovPasses++;
+    }
+    gl.disable(gl.SCISSOR_TEST);
+
+    // Pass 3: Batched screen composite (1 FBO bind, 1 VBO upload, ~1 draw call per text line!).
+    const canvas = gl.canvas as HTMLCanvasElement;
+    const W = canvas.width;
+    const H = canvas.height;
+    const needed = n * 24;
+    if (this.batchVerts.length < needed) {
+      this.batchVerts = new Float32Array(Math.max(needed, this.batchVerts.length * 2));
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.batchBlitVbo);
+      gl.bufferData(gl.ARRAY_BUFFER, this.batchVerts.byteLength, gl.DYNAMIC_DRAW);
+    }
+    const v = this.batchVerts;
+    const invW = 2 / W;
+    const invH = 2 / H;
+    const invAW = 1 / ATLAS_W;
+    const invAH = 1 / ATLAS_H;
+    for (let i = 0; i < n; i++) {
+      const it = this.batchQueue[i]!;
+      const x0 = it.dx0 * invW - 1;
+      const x1 = it.dx1 * invW - 1;
+      const y0 = 1 - it.dy1 * invH;
+      const y1 = 1 - it.dy0 * invH;
+      const u0 = it.ax * invAW;
+      const u1 = (it.ax + it.cellW) * invAW;
+      const v0 = it.ay * invAH;
+      const v1 = (it.ay + it.cellH) * invAH;
+      const o = i * 24;
+      // Tri 1
+      v[o] = x0; v[o + 1] = y0; v[o + 2] = u0; v[o + 3] = v0;
+      v[o + 4] = x1; v[o + 5] = y0; v[o + 6] = u1; v[o + 7] = v0;
+      v[o + 8] = x0; v[o + 9] = y1; v[o + 10] = u0; v[o + 11] = v1;
+      // Tri 2
+      v[o + 12] = x1; v[o + 13] = y0; v[o + 14] = u1; v[o + 15] = v0;
+      v[o + 16] = x1; v[o + 17] = y1; v[o + 18] = u1; v[o + 19] = v1;
+      v[o + 20] = x0; v[o + 21] = y1; v[o + 22] = u0; v[o + 23] = v1;
+    }
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, W, H);
+    gl.enable(gl.BLEND);
+    gl.useProgram(this.blitProg);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.atlasTex);
+    gl.uniform1i(this.uBlit.tex, 0);
+    gl.uniform1f(this.uBlit.sharp, 0);
+    gl.bindVertexArray(this.batchBlitVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.batchBlitVbo);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, v.subarray(0, needed));
+
+    let runStart = 0;
+    while (runStart < n) {
+      const first = this.batchQueue[runStart]!;
+      let runEnd = runStart + 1;
+      while (runEnd < n) {
+        const cur = this.batchQueue[runEnd]!;
+        if (
+          cur.useLcd !== first.useLcd ||
+          cur.r !== first.r ||
+          cur.gr !== first.gr ||
+          cur.b !== first.b ||
+          cur.alpha !== first.alpha
+        ) {
+          break;
+        }
+        runEnd++;
+      }
+      if (first.useLcd) {
+        gl.blendColor(first.r, first.gr, first.b, 1);
+        gl.blendFunc(gl.CONSTANT_COLOR, gl.ONE_MINUS_SRC_COLOR);
+      } else {
+        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      }
+      gl.uniform3f(this.uBlit.color, first.r, first.gr, first.b);
+      gl.uniform1f(this.uBlit.alpha, first.alpha);
+      gl.uniform1i(this.uBlit.lcd, first.useLcd ? 1 : 0);
+      gl.drawArrays(gl.TRIANGLES, runStart * 6, (runEnd - runStart) * 6);
+      runStart = runEnd;
+    }
+    gl.disable(gl.BLEND);
+
+    this.batchCount = 0;
+    this.atlasX = 2;
+    this.atlasY = 2;
+    this.atlasRowH = 0;
   }
 
   private ensureRecon(width: number): void {
@@ -737,6 +1131,10 @@ export class MorphRenderer {
     this.frameCovPasses = 0;
     this.frameTermSum = 0;
     this.frameUniqueGlyphs = this.gpu.size;
+    this.batchCount = 0;
+    this.atlasX = 2;
+    this.atlasY = 2;
+    this.atlasRowH = 0;
 
     // Harvest completed async GPU timer queries without stalling the pipeline.
     if (this.timerExt) {
@@ -776,6 +1174,7 @@ export class MorphRenderer {
   }
 
   endFrame(): void {
+    this.flushBatch();
     if (this.activeQuery && this.timerExt) {
       this.gl.endQuery(this.timerExt.TIME_ELAPSED_EXT);
       this.pendingQueries.push(this.activeQuery);
@@ -938,6 +1337,35 @@ export class MorphRenderer {
     }
     const useLcd = this.lcd && oneToOne && Math.max(cellW, cellH) <= 256;
     if (useLcd) this.lcdDraws++;
+
+    // Fast 3-pass batched path for all 1:1 non-wire glyphs (Wave & 200+ Stress):
+    // skips per-glyph FBOs, string cache keys, and per-glyph render-pass flushes.
+    if (!useWire && oneToOne && cellW + 4 <= ATLAS_W && cellH + 4 <= ATLAS_H) {
+      const col = draw.color ?? [1, 1, 1];
+      const item = this.allocBatchItem(cellW, cellH);
+      item.kind = 'gpu';
+      item.g = g;
+      item.curves = null;
+      item.count = g.count;
+      item.termN = g.termN;
+      if (g.termN > item.weights.length) item.weights = new Float32Array(g.termN);
+      item.weights.set(weights.subarray(0, Math.min(g.termN, item.weights.length)));
+      if (g.termN < GPU_MAX_TERMS) item.weights.fill(0, g.termN, GPU_MAX_TERMS);
+      item.sx = sx;
+      item.sy = sy;
+      item.originX = originX;
+      item.originY = originY;
+      item.dx0 = dx0;
+      item.dy0 = dy0;
+      item.dx1 = dx1;
+      item.dy1 = dy1;
+      item.useLcd = useLcd;
+      item.r = col[0];
+      item.gr = col[1];
+      item.b = col[2];
+      item.alpha = draw.alpha ?? 1;
+      return;
+    }
 
     this.ensureCov(g, cellW, cellH);
     this.ensureRecon(2 * g.count);
@@ -1172,6 +1600,31 @@ export class MorphRenderer {
     }
     const useLcd = this.lcd && oneToOne && Math.max(cellW, cellH) <= 256;
     if (useLcd) this.lcdDraws++;
+
+    // Same batched coverage + blit path for honest apples-to-apples CPU vs GPU A/B.
+    if (!useWire && oneToOne && cellW + 4 <= ATLAS_W && cellH + 4 <= ATLAS_H) {
+      const col = draw.color ?? [1, 1, 1];
+      const item = this.allocBatchItem(cellW, cellH);
+      item.kind = 'cpu';
+      item.g = null;
+      item.curves = curves;
+      item.count = count;
+      item.termN = 0;
+      item.sx = sx;
+      item.sy = sy;
+      item.originX = originX;
+      item.originY = originY;
+      item.dx0 = dx0;
+      item.dy0 = dy0;
+      item.dx1 = dx1;
+      item.dy1 = dy1;
+      item.useLcd = useLcd;
+      item.r = col[0];
+      item.gr = col[1];
+      item.b = col[2];
+      item.alpha = draw.alpha ?? 1;
+      return;
+    }
 
     this.ensureCpuCov(cellW, cellH);
     this.ensureRecon(2 * count);

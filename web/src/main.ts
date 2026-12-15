@@ -957,10 +957,8 @@ async function main(): Promise<void> {
       mMs.textContent = `${smoothWorkMs.toFixed(1)} ms`;
       if (renderer.gpuMs !== null) {
         mGpu.textContent = `${renderer.gpuMs.toFixed(2)} ms`;
-        mGpu.title = `Hardware WebGL2 GPU time (EXT_disjoint_timer_query_webgl2) · ${renderer.frameReconPasses} recon passes`;
       } else {
         mGpu.textContent = `${renderer.frameReconPasses} pass`;
-        mGpu.title = 'GPU recon shader passes/frame (browser disabled EXT_disjoint_timer_query_webgl2)';
       }
       mGpu.className = `v ${backend === 'gpu' ? 'good' : ''}`;
       mCpu.textContent = String(counters.cpuExtracts);

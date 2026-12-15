@@ -448,12 +448,8 @@
         </nav>
 
         <div class="seg" role="group" aria-label="Morph backend">
-          <button id="mode-gpu" class="active gpu" title="Static knot-lattice delta texture + GPU uniform weights (0 CPU extractions/frame)">
-            GPU Morph
-          </button>
-          <button id="mode-cpu" title="Re-instance every glyph via HarfBuzz WASM + upload curves every frame (same GPU coverage shader)">
-            CPU Re-inst
-          </button>
+          <button id="mode-gpu" class="active gpu">GPU Morph</button>
+          <button id="mode-cpu">CPU Re-inst</button>
         </div>
 
         <div class="metrics">
@@ -481,7 +477,7 @@
             <span class="k">Glyphs</span>
             <span class="v" id="m-glyphs">0</span>
           </div>
-          <canvas id="spark" width="116" height="26" title="Rolling frame time (green = GPU Morph, red = CPU Re-instance)"></canvas>
+          <canvas id="spark" width="116" height="26"></canvas>
         </div>
       </header>
 
@@ -516,7 +512,7 @@
           <button id="scene-xray">X-Ray</button>
         </div>
         <button id="btn-play" class="btn on">Pause</button>
-        <button id="btn-lcd" class="btn on" title="RGB subpixel coverage for small glyphs">Subpx</button>
+        <button id="btn-lcd" class="btn on">Subpx</button>
         <button id="btn-drawer" class="btn">Axes</button>
       </footer>
 
