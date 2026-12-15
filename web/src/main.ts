@@ -848,11 +848,14 @@ async function main(): Promise<void> {
         y += subEm * 1.55;
       }
     } else if (scene === 'stress') {
-      // Viewport-filling full-justified variable-font wall with real intra-word kerning.
-      const targetW = Math.max(240, cssW - (isPhone ? 24 : 72));
-      const emPx = Math.max(19, Math.min(38, Math.round(Math.sqrt(targetW * usableH) * 0.038)));
-      const rowStep = Math.round(emPx * 1.38);
-      const rowCount = Math.max(6, Math.min(20, Math.floor((usableH - 8) / rowStep)));
+      // Book-proportioned full-justified variable-font page with generous editorial margins.
+      const targetW = isPhone
+        ? Math.max(220, cssW - 44)
+        : Math.max(320, Math.min(cssW * 0.66, 840, cssW - 128));
+      const bookH = usableH * 0.84;
+      const emPx = Math.max(18, Math.min(32, Math.round(Math.sqrt(targetW * bookH) * 0.036)));
+      const rowStep = Math.round(emPx * 1.44);
+      const rowCount = Math.max(6, Math.min(18, Math.floor(bookH / rowStep)));
       const cacheKey = `${Math.round(targetW / 12)}x${rowCount}@${emPx}`;
 
       if (cacheKey !== stressCacheKey) {
