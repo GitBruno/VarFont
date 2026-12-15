@@ -56,66 +56,27 @@
         cursor: crosshair;
       }
 
-      /* Subtle Minority-Report spatial reticle & corner brackets (non-interactive) */
+      /* Clean deep-space backdrop — zero circles or brackets competing with type */
       .hud-grid {
         position: absolute;
         inset: 0;
         pointer-events: none;
         z-index: 2;
         background-image:
-          linear-gradient(rgba(94, 231, 255, 0.032) 1px, transparent 1px),
-          linear-gradient(90deg, rgba(94, 231, 255, 0.032) 1px, transparent 1px);
-        background-size: 64px 64px;
-        mask-image: radial-gradient(ellipse 72% 72% at 50% 50%, rgba(0, 0, 0, 0.65) 0%, transparent 100%);
-        -webkit-mask-image: radial-gradient(ellipse 72% 72% at 50% 50%, rgba(0, 0, 0, 0.65) 0%, transparent 100%);
+          linear-gradient(rgba(140, 210, 240, 0.022) 1px, transparent 1px),
+          linear-gradient(90deg, rgba(140, 210, 240, 0.022) 1px, transparent 1px);
+        background-size: 72px 72px;
+        mask-image: radial-gradient(ellipse 68% 68% at 50% 50%, rgba(0, 0, 0, 0.45) 0%, transparent 100%);
+        -webkit-mask-image: radial-gradient(ellipse 68% 68% at 50% 50%, rgba(0, 0, 0, 0.45) 0%, transparent 100%);
       }
-      .hud-reticle {
-        position: absolute;
-        inset: 14px;
-        pointer-events: none;
-        z-index: 2;
-      }
-      .hud-reticle::before,
-      .hud-reticle::after {
-        content: '';
-        position: absolute;
-        left: 50%;
-        top: 50%;
-        transform: translate(-50%, -50%);
-        border: 1px solid rgba(94, 231, 255, 0.07);
-        border-radius: 50%;
-      }
-      .hud-reticle::before {
-        width: min(74vmin, 620px);
-        height: min(74vmin, 620px);
-      }
-      .hud-reticle::after {
-        width: min(46vmin, 380px);
-        height: min(46vmin, 380px);
-        border-style: dashed;
-        border-color: rgba(94, 231, 255, 0.06);
-      }
-      .corner {
-        position: absolute;
-        width: 14px;
-        height: 14px;
-        border-color: rgba(94, 231, 255, 0.35);
-        border-style: solid;
-      }
-      .corner.tl { top: 0; left: 0; border-width: 1px 0 0 1px; }
-      .corner.tr { top: 0; right: 0; border-width: 1px 1px 0 0; }
-      .corner.bl { bottom: 0; left: 0; border-width: 0 0 1px 1px; }
-      .corner.br { bottom: 0; right: 0; border-width: 0 1px 1px 0; }
 
-      /* Glass spatial surface */
+      /* Crisp borderless floating HUD surface */
       .hud-panel {
-        background: var(--glass);
-        border: 1px solid var(--line);
-        backdrop-filter: blur(10px);
-        -webkit-backdrop-filter: blur(10px);
-        box-shadow:
-          0 0 24px rgba(10, 170, 220, 0.07),
-          inset 0 1px 0 rgba(160, 240, 255, 0.12);
+        background: rgba(4, 10, 18, 0.48);
+        border: none;
+        border-radius: 6px;
+        backdrop-filter: blur(12px);
+        -webkit-backdrop-filter: blur(12px);
       }
 
       /* Top telemetry & A/B bar */
@@ -130,7 +91,6 @@
         justify-content: space-between;
         gap: 10px;
         padding: 7px 12px;
-        clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px);
       }
       .brand {
         display: flex;
@@ -172,8 +132,9 @@
       .seg {
         display: inline-flex;
         padding: 2px;
-        background: rgba(94, 231, 255, 0.04);
-        border: 1px solid rgba(94, 231, 255, 0.18);
+        background: rgba(255, 255, 255, 0.04);
+        border: none;
+        border-radius: 6px;
         gap: 2px;
       }
       .seg button {
@@ -185,27 +146,25 @@
         letter-spacing: 0.09em;
         text-transform: uppercase;
         padding: 7px 10px;
+        border-radius: 4px;
         cursor: pointer;
-        transition: background 120ms ease, color 120ms ease, box-shadow 120ms ease;
+        transition: background 120ms ease, color 120ms ease;
         white-space: nowrap;
       }
       .seg button:hover {
         color: var(--text);
       }
       .seg button.active {
-        background: rgba(94, 231, 255, 0.16);
+        background: rgba(94, 231, 255, 0.14);
         color: var(--cyan);
-        box-shadow: inset 0 0 0 1px rgba(94, 231, 255, 0.35), 0 0 12px rgba(94, 231, 255, 0.18);
       }
       .seg button.active.gpu {
-        background: var(--cyan-glow);
+        background: rgba(94, 231, 255, 0.16);
         color: var(--cyan);
-        box-shadow: inset 0 0 0 1px rgba(94, 231, 255, 0.45), 0 0 14px rgba(94, 231, 255, 0.25);
       }
       .seg button.active.cpu {
-        background: var(--cpu-glow);
+        background: rgba(255, 92, 124, 0.18);
         color: var(--cpu);
-        box-shadow: inset 0 0 0 1px rgba(255, 92, 124, 0.5), 0 0 14px rgba(255, 92, 124, 0.25);
       }
 
       /* Live optical telemetry + sparkline */
@@ -245,11 +204,11 @@
         display: block;
         width: 116px;
         height: 26px;
-        background: rgba(2, 10, 18, 0.65);
-        border: 1px solid rgba(94, 231, 255, 0.18);
+        border-radius: 4px;
+        background: rgba(2, 10, 18, 0.55);
       }
 
-      /* Bottom holographic dock */
+      /* Bottom floating dock */
       .dock {
         position: absolute;
         left: 50%;
@@ -260,37 +219,34 @@
         align-items: center;
         gap: 6px;
         max-width: calc(100vw - 20px);
-        padding: 6px 8px;
+        padding: 5px 7px;
         overflow-x: auto;
         scrollbar-width: none;
-        clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px);
       }
       .dock::-webkit-scrollbar {
         display: none;
       }
       .btn {
         appearance: none;
-        border: 1px solid rgba(94, 231, 255, 0.2);
-        background: rgba(94, 231, 255, 0.04);
+        border: none;
+        border-radius: 4px;
+        background: rgba(255, 255, 255, 0.05);
         color: var(--text);
         font: 600 10.5px/1 var(--mono);
         letter-spacing: 0.09em;
         text-transform: uppercase;
         padding: 7px 9px;
         cursor: pointer;
-        transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+        transition: background 120ms ease, color 120ms ease;
         white-space: nowrap;
         flex-shrink: 0;
       }
       .btn:hover {
         background: rgba(94, 231, 255, 0.12);
-        border-color: var(--line-bright);
       }
       .btn.on {
-        border-color: rgba(94, 231, 255, 0.55);
         background: rgba(94, 231, 255, 0.16);
         color: var(--cyan);
-        box-shadow: 0 0 12px rgba(94, 231, 255, 0.18);
       }
 
       /* Spatial axis console popover (desktop) / slide-up sheet (phone) */
@@ -308,11 +264,11 @@
         overflow-y: auto;
         -webkit-overflow-scrolling: touch;
         background: var(--glass-strong);
-        border: 1px solid var(--line);
+        border: 1px solid rgba(130, 220, 255, 0.1);
+        border-radius: 8px;
         backdrop-filter: blur(16px);
         -webkit-backdrop-filter: blur(16px);
-        box-shadow: 0 12px 36px rgba(0, 0, 0, 0.55), 0 0 24px rgba(94, 231, 255, 0.09);
-        clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
+        box-shadow: 0 12px 36px rgba(0, 0, 0, 0.5);
         transition: transform 160ms ease, opacity 160ms ease;
       }
       .sheet.closed {
@@ -444,9 +400,6 @@
       }
 
       @media (max-width: 680px) {
-        .hud-reticle {
-          inset: 6px;
-        }
         .topbar {
           top: max(6px, env(safe-area-inset-top));
           left: 8px;
@@ -510,12 +463,6 @@
     <div id="app">
       <canvas id="gl"></canvas>
       <div class="hud-grid"></div>
-      <div class="hud-reticle">
-        <span class="corner tl"></span>
-        <span class="corner tr"></span>
-        <span class="corner bl"></span>
-        <span class="corner br"></span>
-      </div>
 
       <header class="topbar hud-panel">
         <div class="brand">
