@@ -48,10 +48,18 @@ interface SparkSample {
   mode: BackendMode;
 }
 
+interface KernTerm {
+  axis: number;
+  neg: number;
+  pos: number;
+}
+
 interface PlacedItem {
   glyphId: number;
-  char: string;
+  isSpace: boolean;
   defAdv: number;
+  kern0: number;
+  kernTerms: KernTerm[];
 }
 
 function showError(msg: string): void {
@@ -115,8 +123,9 @@ async function main(): Promise<void> {
   let extraAxesOpen = false;
   let animClock = 0;
 
-  // Glyph lookup cache (char -> {glyphId, defAdv}) rebuilt only when font changes.
-  const glyphMap = new Map<string, PlacedItem>();
+  // Shaped line cache (string -> PlacedItem[] with variable GPOS kerning terms),
+  // built once per unique string and cleared only when the font changes.
+  const lineCache = new Map<string, PlacedItem[]>();
   // Last X-Ray frame draws for interactive control-point picking/dragging.
   let xrayDraws: { glyphId: number; draw: GlyphDraw }[] = [];
   let activeDrag: { hit: HandleHit; scale: number; lastX: number; lastY: number } | null = null;
@@ -129,21 +138,49 @@ async function main(): Promise<void> {
   let lastHudUpdate = 0;
 
   const lookupString = (str: string): PlacedItem[] => {
-    const out: PlacedItem[] = [];
-    for (const ch of str) {
-      let item = glyphMap.get(ch);
-      if (!item) {
-        const laid = face.layout(ch, defaults);
-        const g = laid[0];
-        item = {
-          glyphId: g ? g.glyphId : 0,
-          char: ch,
-          defAdv: g ? g.xAdvance : face.upem * 0.45,
-        };
-        glyphMap.set(ch, item);
+    const cached = lineCache.get(str);
+    if (cached) return cached;
+
+    const base = face.layout(str, defaults);
+    const out: PlacedItem[] = base.map((g) => ({
+      glyphId: g.glyphId,
+      isSpace: str.charCodeAt(g.cluster) === 32,
+      defAdv: g.rawAdvance || face.upem * 0.45,
+      kern0: g.kern,
+      kernTerms: [],
+    }));
+
+    // Capture variable GPOS kerning deltas once per axis at min/max extremes
+    // so live morphing gets true variable kerning with 0 HarfBuzz calls/frame.
+    const probe = [...defaults];
+    for (let a = 0; a < face.axes.length; a++) {
+      const ax = face.axes[a]!;
+      let negKerns: number[] | null = null;
+      let posKerns: number[] | null = null;
+      if (ax.min < ax.default - 1e-4) {
+        probe[a] = ax.min;
+        const laid = face.layout(str, probe);
+        if (laid.length === out.length) negKerns = laid.map((g) => g.kern);
       }
-      out.push(item);
+      if (ax.max > ax.default + 1e-4) {
+        probe[a] = ax.max;
+        const laid = face.layout(str, probe);
+        if (laid.length === out.length) posKerns = laid.map((g) => g.kern);
+      }
+      probe[a] = ax.default;
+      for (let i = 0; i < out.length; i++) {
+        const it = out[i]!;
+        const dNeg = negKerns ? negKerns[i]! - it.kern0 : 0;
+        const dPos = posKerns ? posKerns[i]! - it.kern0 : 0;
+        if (Math.abs(dNeg) > 0.5 || Math.abs(dPos) > 0.5) {
+          it.kernTerms.push({ axis: a, neg: dNeg, pos: dPos });
+        }
+      }
     }
+
+    // Cap cache size if user types many transient specimen strings.
+    if (lineCache.size > 64) lineCache.clear();
+    lineCache.set(str, out);
     return out;
   };
 
@@ -222,7 +259,7 @@ async function main(): Promise<void> {
     face = newFace;
     morph = new MorphCache(face);
     renderer.clearGlyphs();
-    glyphMap.clear();
+    lineCache.clear();
     defaults = face.designDefaults();
     manualDesign = [...defaults];
     pinnedAxes.clear();
@@ -518,11 +555,10 @@ async function main(): Promise<void> {
     let totalAdv = 0;
     for (let i = 0; i < items.length; i++) {
       const it = items[i]!;
-      if (it.glyphId === 0 || it.char === ' ') {
+      if (it.glyphId === 0 || it.isSpace) {
         advances[i] = it.defAdv;
         cellsOrCurves[i] = null;
         fracs[i] = null;
-        totalAdv += it.defAdv;
         continue;
       }
       evalAxes(timeSec, phaseOffset + i * phaseStep, scratchDesign, gentleWdth);
@@ -534,7 +570,6 @@ async function main(): Promise<void> {
             advances[i] = it.defAdv;
             cellsOrCurves[i] = null;
             fracs[i] = null;
-            totalAdv += it.defAdv;
             continue;
           }
           counters.cellBuildsThisFrame++;
@@ -546,7 +581,6 @@ async function main(): Promise<void> {
         advances[i] = adv;
         cellsOrCurves[i] = cell;
         fracs[i] = new Float32Array(cell.frac);
-        totalAdv += adv;
       } else {
         // Honest CPU baseline: re-instance outline in HarfBuzz WASM on every glyph every frame.
         const blend = morph.currentBlend(scratchDesign);
@@ -554,9 +588,34 @@ async function main(): Promise<void> {
         counters.cpuExtracts++;
         advances[i] = sampled.advance;
         cellsOrCurves[i] = sampled.curves;
-        fracs[i] = null;
-        totalAdv += sampled.advance;
+        fracs[i] = new Float32Array(blend);
       }
+    }
+
+    // Apply variable OpenType GPOS kerning using the pair-midpoint blend vector
+    // (skipped in fixed-column stress mode so the matrix columns stay locked).
+    for (let i = 0; i < items.length; i++) {
+      let adv = advances[i]!;
+      if (fixedColW === 0) {
+        const it = items[i]!;
+        let k = it.kern0;
+        if (it.kernTerms.length > 0) {
+          const f0 = fracs[i];
+          const f1 = i + 1 < items.length ? fracs[i + 1] : null;
+          if (f0 || f1) {
+            for (const term of it.kernTerms) {
+              const b =
+                f0 && f1
+                  ? 0.5 * (f0[term.axis]! + f1[term.axis]!)
+                  : (f0 ?? f1)![term.axis]!;
+              k += b < 0 ? -b * term.neg : b * term.pos;
+            }
+          }
+        }
+        adv += k;
+        advances[i] = adv;
+      }
+      totalAdv += adv;
     }
 
     const lineW = fixedColW > 0 ? items.length * fixedColW : totalAdv * scale;

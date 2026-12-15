@@ -39,9 +39,12 @@ export interface GlyphCurves {
 
 export interface PlacedGlyph {
   glyphId: number;
+  cluster: number;
   x: number;
   y: number;
   xAdvance: number;
+  rawAdvance: number;
+  kern: number;
 }
 
 export interface FontFace {
@@ -219,11 +222,15 @@ export async function loadFontFaceFromBuffer(
     for (let i = 0; i < infos.length; i++) {
       const info = infos[i]!;
       const pos = positions[i]!;
+      const rawAdvance = font.glyphHAdvance(info.codepoint);
       out.push({
         glyphId: info.codepoint,
+        cluster: info.cluster,
         x: x + pos.xOffset,
         y: y + pos.yOffset,
         xAdvance: pos.xAdvance,
+        rawAdvance,
+        kern: pos.xAdvance - rawAdvance,
       });
       x += pos.xAdvance;
       y += pos.yAdvance;
